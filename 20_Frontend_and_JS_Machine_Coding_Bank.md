@@ -2769,3 +2769,943 @@ export function KanbanBoard() {
 5. **Forgetting cleanup** — leaking `setTimeout`, `IntersectionObserver`, `window` event listeners, or `popstate` handlers on unmount.
 6. **Zero keyboard/ARIA support** — building comboboxes, modals, tables, and Kanban boards that only work with a mouse.
 7. **Over-engineering before MVP works** — spending 25 minutes setting up Redux or custom hooks while the core UI still crashes.
+
+---
+
+# Crack the Interview: 2025–2026 Deep Research Expansion
+
+> **Why this expansion exists:** Senior/Staff frontend and full-stack machine coding rounds in 2025–2026 rarely ask trivia. Interviewers want **leak-free hooks, race-condition safety, clean state boundaries, keyboard/ARIA accessibility, and production browser APIs** (`IntersectionObserver`, `sendBeacon`, `URLSearchParams`, `visibilitychange`, WebSockets). Every solution below is runnable, concise, and annotated with the exact edge cases that separate **Strong Hire** from **No Hire**.
+
+---
+
+## Expansion Part 1: 10 Additional High-Frequency Solved Problems
+
+### E1. Undo / Redo History Stack (`useHistory` Hook)
+- **Difficulty:** Medium | **Pattern:** Immutable Past / Present / Future State Machine
+- **Intuition:** Keep `{ past, present, future }` in a single `useState` so updates are atomic (never out-of-sync across three separate states). Pushing a new value appends `present` to `past`, caps `past` to `maxHistory`, and clears `future`. Support functional updaters (`set(prev => ...)`), optional equality check to skip no-ops, and keyboard shortcuts (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`).
+
+```jsx
+import { useCallback, useEffect, useState } from "react";
+
+export function useHistory(initialValue, { maxHistory = 50, enableShortcuts = false } = {}) {
+  const [state, setState] = useState({
+    past: [],
+    present: initialValue,
+    future: [],
+  });
+
+  const set = useCallback(
+    (nextOrFn) => {
+      setState((curr) => {
+        const next = typeof nextOrFn === "function" ? nextOrFn(curr.present) : nextOrFn;
+        if (Object.is(next, curr.present)) return curr; // skip no-op
+        const past =
+          curr.past.length >= maxHistory
+            ? [...curr.past.slice(curr.past.length - maxHistory + 1), curr.present]
+            : [...curr.past, curr.present];
+        return { past, present: next, future: [] };
+      });
+    },
+    [maxHistory]
+  );
+
+  const undo = useCallback(() => {
+    setState((curr) => {
+      if (curr.past.length === 0) return curr;
+      const previous = curr.past[curr.past.length - 1];
+      return {
+        past: curr.past.slice(0, -1),
+        present: previous,
+        future: [curr.present, ...curr.future],
+      };
+    });
+  }, []);
+
+  const redo = useCallback(() => {
+    setState((curr) => {
+      if (curr.future.length === 0) return curr;
+      const [next, ...rest] = curr.future;
+      return {
+        past: [...curr.past, curr.present],
+        present: next,
+        future: rest,
+      };
+    });
+  }, []);
+
+  const reset = useCallback((value = initialValue) => {
+    setState({ past: [], present: value, future: [] });
+  }, [initialValue]);
+
+  useEffect(() => {
+    if (!enableShortcuts) return;
+    const onKeyDown = (e) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod || e.key.toLowerCase() !== "z") return;
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [enableShortcuts, undo, redo]);
+
+  return {
+    value: state.present,
+    set,
+    undo,
+    redo,
+    reset,
+    canUndo: state.past.length > 0,
+    canRedo: state.future.length > 0,
+  };
+}
+```
+- **Complexity:** `set` / `undo` / `redo`: $O(H)$ array copy (for small bounded $H$); Space $O(H \cdot S)$ where $S$ is snapshot size.
+- **Edge Cases:** Calling `undo()` when `past` is empty; calling `set()` with same value (`Object.is` skips duplicate entry); clearing `future` after branching history; unbounded memory leak if `maxHistory` isn't enforced.
+- **Follow-Up:** For huge documents (canvas/rich text), store **reversible patches/diffs (commands)** instead of full snapshots, or group rapid keystrokes inside a `300ms` transaction window.
+
+### E2. Infinite Scroll with `IntersectionObserver` + Sentinel
+- **Difficulty:** Medium | **Pattern:** Viewport Sentinel + In-Flight Guard + Error Retry
+- **Intuition:** Never attach raw `scroll` math to fetch pages. Place a tiny sentinel `<div ref={sentinelRef} />` below the list and observe it with `rootMargin: "200px"` so the next page preloads just before the user hits the bottom. Guard with `inFlightRef` to prevent duplicate requests in React StrictMode or fast scrolling.
+
+```jsx
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export function InfiniteFeed({ fetchPage, pageSize = 20 }) {
+  const [items, setItems] = useState([]);
+  const [cursor, setCursor] = useState(null);
+  const [hasMore, setHasMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const sentinelRef = useRef(null);
+  const inFlightRef = useRef(false);
+
+  const loadMore = useCallback(async () => {
+    if (inFlightRef.current || !hasMore) return;
+    inFlightRef.current = true;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchPage({ cursor, limit: pageSize });
+      setItems((prev) => [...prev, ...res.items]);
+      setCursor(res.nextCursor);
+      setHasMore(Boolean(res.nextCursor) && res.items.length > 0);
+    } catch (err) {
+      setError(err.message || "Failed to load more items.");
+    } finally {
+      inFlightRef.current = false;
+      setLoading(false);
+    }
+  }, [cursor, fetchPage, hasMore, pageSize]);
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMore || error) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) loadMore();
+      },
+      { rootMargin: "200px 0px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loadMore, hasMore, error]);
+
+  return (
+    <div>
+      <ul role="feed" aria-busy={loading}>
+        {items.map((item) => (
+          <li key={item.id}>{item.title}</li>
+        ))}
+      </ul>
+      {loading && <p role="status">Loading more…</p>}
+      {error && (
+        <div role="alert">
+          {error} <button onClick={loadMore}>Retry</button>
+        </div>
+      )}
+      {!hasMore && <p>You have reached the end.</p>}
+      <div ref={sentinelRef} style={{ height: 1 }} aria-hidden="true" />
+    </div>
+  );
+}
+```
+- **Complexity:** $O(1)$ scroll overhead (off-main-thread intersection calculation); memory grows $O(N)$ unless paired with virtualization.
+- **Edge Cases:** Error pausing auto-retry loop (notice `!error` in effect deps!); duplicate page fetch under StrictMode; short first page where sentinel is still visible after load; `hasMore` false stops observing.
+- **Follow-Up:** Combine with a **Virtual List** for 10,000+ DOM nodes, and use **cursor pagination** instead of offset pagination so newly inserted items don't cause duplicate rows.
+
+### E3. Multi-Step Wizard Form w/ Validation & `localStorage` Persistence
+- **Difficulty:** Medium | **Pattern:** Config-Driven Step Machine + Schema Validation + Safe Storage
+- **Intuition:** Drive steps declaratively from a config array (`id`, `title`, `validate`). Persist draft values safely (wrapping `localStorage` in `try/catch` for Safari Private Mode / quota errors). Never allow jumping ahead past an invalid step, and clear storage cleanly only after final submission succeeds.
+
+```jsx
+import { useEffect, useState } from "react";
+
+const STORAGE_KEY = "wizard_draft_v1";
+
+const STEPS = [
+  {
+    id: "account",
+    title: "Account",
+    fields: ["email"],
+    validate: (d) => (!d.email?.includes("@") ? { email: "Valid email required" } : {}),
+  },
+  {
+    id: "profile",
+    title: "Profile",
+    fields: ["fullName"],
+    validate: (d) => (!d.fullName?.trim() ? { fullName: "Full name required" } : {}),
+  },
+  {
+    id: "review",
+    title: "Review",
+    fields: [],
+    validate: () => ({}),
+  },
+];
+
+function loadDraft() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : { email: "", fullName: "" };
+  } catch {
+    return { email: "", fullName: "" };
+  }
+}
+
+export function WizardForm({ onSubmit }) {
+  const [stepIdx, setStepIdx] = useState(0);
+  const [data, setData] = useState(loadDraft);
+  const [errors, setErrors] = useState({});
+  const [submitting, setSubmitting] = useState(false);
+
+  const step = STEPS[stepIdx];
+  const isLast = stepIdx === STEPS.length - 1;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      // ignore quota / privacy errors
+    }
+  }, [data]);
+
+  const update = (field, value) => {
+    setData((prev) => ({ ...prev, [field]: value }));
+    setErrors((prev) => ({ ...prev, [field]: undefined }));
+  };
+
+  const next = () => {
+    const stepErrors = step.validate(data);
+    if (Object.keys(stepErrors).length > 0) {
+      setErrors(stepErrors);
+      return;
+    }
+    setErrors({});
+    setStepIdx((i) => Math.min(i + 1, STEPS.length - 1));
+  };
+
+  const submit = async () => {
+    for (let i = 0; i < STEPS.length; i++) {
+      const errs = STEPS[i].validate(data);
+      if (Object.keys(errs).length > 0) {
+        setStepIdx(i);
+        setErrors(errs);
+        return;
+      }
+    }
+    setSubmitting(true);
+    try {
+      await onSubmit(data);
+      localStorage.removeItem(STORAGE_KEY);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); isLast ? submit() : next(); }} noValidate>
+      <p>Step {stepIdx + 1} of {STEPS.length}: {step.title}</p>
+      {step.id === "account" && (
+        <label>
+          Email
+          <input value={data.email} onChange={(e) => update("email", e.target.value)} />
+          {errors.email && <span role="alert">{errors.email}</span>}
+        </label>
+      )}
+      {step.id === "profile" && (
+        <label>
+          Full Name
+          <input value={data.fullName} onChange={(e) => update("fullName", e.target.value)} />
+          {errors.fullName && <span role="alert">{errors.fullName}</span>}
+        </label>
+      )}
+      {step.id === "review" && <pre>{JSON.stringify(data, null, 2)}</pre>}
+
+      <div>
+        <button type="button" onClick={() => setStepIdx((i) => Math.max(0, i - 1))} disabled={stepIdx === 0}>
+          Back
+        </button>
+        <button type="submit" disabled={submitting}>
+          {isLast ? (submitting ? "Submitting…" : "Submit") : "Next"}
+        </button>
+      </div>
+    </form>
+  );
+}
+```
+- **Complexity:** $O(K)$ validation across $K$ steps on submit; $O(1)$ field updates.
+- **Edge Cases:** Corrupt JSON in `localStorage`; Safari private mode throwing on `setItem`; re-validating *all* steps on final submit (in case user went back and broke step 1); never persisting passwords or card numbers to `localStorage`.
+- **Follow-Up:** Debounce `localStorage.setItem` writes, add versioned draft migration (`wizard_draft_v1`), and sync `step` to URL query params so browser Back works naturally.
+
+### E4. Polling Hook w/ Exponential Backoff & Tab Visibility Pause
+- **Difficulty:** Medium | **Pattern:** Self-Scheduling `setTimeout` + `AbortController` + Visibility API
+- **Intuition:** Never use `setInterval` for async polling—slow responses overlap and cause out-of-order state. Use recursive `setTimeout` scheduled *after* the previous request settles. On failure, double delay up to `maxDelay` with jitter. Pause immediately when `document.hidden` is true, and resume cleanly when the tab becomes visible.
+
+```jsx
+import { useEffect, useRef } from "react";
+
+export function usePolling(
+  asyncFn,
+  { interval = 3000, maxDelay = 30000, enabled = true, onSuccess, onError } = {}
+) {
+  const fnRef = useRef(asyncFn);
+  const okRef = useRef(onSuccess);
+  const errRef = useRef(onError);
+  fnRef.current = asyncFn;
+  okRef.current = onSuccess;
+  errRef.current = onError;
+
+  useEffect(() => {
+    if (!enabled) return;
+    let timer = null;
+    let controller = null;
+    let cancelled = false;
+    let attempts = 0;
+
+    const schedule = (delay) => {
+      if (cancelled || document.hidden) return;
+      timer = setTimeout(tick, delay);
+    };
+
+    const tick = async () => {
+      if (cancelled || document.hidden) return;
+      controller = new AbortController();
+      try {
+        const res = await fnRef.current(controller.signal);
+        if (cancelled) return;
+        attempts = 0;
+        okRef.current?.(res);
+        schedule(interval);
+      } catch (err) {
+        if (cancelled || err.name === "AbortError") return;
+        attempts += 1;
+        errRef.current?.(err, attempts);
+        const exp = Math.min(maxDelay, interval * 2 ** attempts);
+        const jitter = Math.random() * 0.2 * exp;
+        schedule(exp + jitter);
+      }
+    };
+
+    const onVisibility = () => {
+      clearTimeout(timer);
+      if (document.hidden) {
+        controller?.abort();
+      } else {
+        tick(); // immediate refresh on tab return
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    tick();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller?.abort();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [enabled, interval, maxDelay]);
+}
+```
+- **Complexity:** Time $O(1)$ scheduling overhead; zero leaked timers or overlapping requests.
+- **Edge Cases:** Stale closure over `asyncFn` (solved with `fnRef`); unmounting mid-flight (`cancelled` + `AbortController`); hidden tab wasting battery/API quota; thundering herd on backend recovery (solved with jitter).
+- **Follow-Up:** Respect HTTP `Retry-After` headers when returned with `429`/`503`, and pause polling when `navigator.onLine === false` (listen to `online`/`offline` events).
+
+### E5. Image Carousel w/ Keyboard + Touch Swipe + ARIA
+- **Difficulty:** Medium | **Pattern:** Modulo Circular Index + Pointer/Touch Threshold + Accessible Live Region
+- **Intuition:** Wrap indices cleanly with `(i + n) % n`. Support unified Pointer Events (`onPointerDown` / `onPointerUp`) so mouse drag, touch swipe, and trackpad work with one handler. Use `role="region" aria-roledescription="carousel"`, keyboard Left/Right arrows, and pause auto-play on hover/focus.
+
+```jsx
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export function ImageCarousel({ slides, autoPlayMs = 0 }) {
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const startXRef = useRef(null);
+  const total = slides.length;
+
+  const go = useCallback(
+    (delta) => setIndex((i) => (i + delta + total) % total),
+    [total]
+  );
+
+  useEffect(() => {
+    if (!autoPlayMs || paused || total <= 1) return;
+    const id = setInterval(() => go(1), autoPlayMs);
+    return () => clearInterval(id);
+  }, [autoPlayMs, paused, total, go]);
+
+  if (total === 0) return null;
+
+  const onKeyDown = (e) => {
+    if (e.key === "ArrowRight") go(1);
+    else if (e.key === "ArrowLeft") go(-1);
+    else if (e.key === "Home") setIndex(0);
+    else if (e.key === "End") setIndex(total - 1);
+  };
+
+  const onPointerDown = (e) => { startXRef.current = e.clientX; };
+  const onPointerUp = (e) => {
+    if (startXRef.current === null) return;
+    const dx = e.clientX - startXRef.current;
+    startXRef.current = null;
+    if (Math.abs(dx) > 45) go(dx < 0 ? 1 : -1);
+  };
+
+  return (
+    <div
+      role="region"
+      aria-roledescription="carousel"
+      aria-label="Image gallery"
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      style={{ position: "relative", overflow: "hidden", touchAction: "pan-y" }}
+    >
+      <div
+        style={{
+          display: "flex",
+          transform: `translateX(-${index * 100}%)`,
+          transition: "transform 280ms ease",
+        }}
+      >
+        {slides.map((s, i) => (
+          <img
+            key={s.id}
+            src={s.src}
+            alt={s.alt}
+            loading={Math.abs(i - index) <= 1 ? "eager" : "lazy"}
+            draggable={false}
+            style={{ width: "100%", flexShrink: 0, objectFit: "cover" }}
+          />
+        ))}
+      </div>
+
+      <button type="button" aria-label="Previous slide" onClick={() => go(-1)}>Prev</button>
+      <button type="button" aria-label="Next slide" onClick={() => go(1)}>Next</button>
+      <div role="tablist" aria-label="Choose slide">
+        {slides.map((s, i) => (
+          <button
+            key={s.id}
+            role="tab"
+            aria-selected={i === index}
+            aria-label={`Slide ${i + 1}`}
+            onClick={() => setIndex(i)}
+          />
+        ))}
+      </div>
+      <span aria-live="polite" className="sr-only">
+        Slide {index + 1} of {total}
+      </span>
+    </div>
+  );
+}
+```
+- **Complexity:** $O(1)$ slide transition via GPU-composited `transform: translateX(...)` (no layout thrashing).
+- **Edge Cases:** Empty `slides` array; single slide disabling autoplay; `touch-action: pan-y` so vertical page scroll isn't hijacked on mobile; `draggable={false}` so browser native image ghost drag doesn't cancel pointer events.
+- **Follow-Up:** Respect `prefers-reduced-motion` media query and clone boundary slides for seamless infinite wrap animation without jumping backward across slides.
+
+### E6. Breadcrumb + URL-Synced Filter Bar
+- **Difficulty:** Medium | **Pattern:** Single Source of Truth in `URLSearchParams`
+- **Intuition:** Storing active filters in React `useState` breaks shareable links, refresh persistence, and browser Back/Forward. Treat the URL query string as the source of truth: serialize filters to `URLSearchParams`, push/replace history state, reset `page=1` whenever filters change, and listen to `popstate`.
+
+```jsx
+import { useCallback, useEffect, useState } from "react";
+
+function readParams() {
+  const sp = new URLSearchParams(window.location.search);
+  return {
+    q: sp.get("q") || "",
+    category: sp.get("category") || "",
+    tags: sp.getAll("tag"),
+    page: Math.max(1, Number(sp.get("page") || 1)),
+  };
+}
+
+function writeParams(next, { replace = false } = {}) {
+  const sp = new URLSearchParams();
+  if (next.q) sp.set("q", next.q);
+  if (next.category) sp.set("category", next.category);
+  next.tags.forEach((t) => sp.append("tag", t));
+  if (next.page > 1) sp.set("page", String(next.page));
+
+  const qs = sp.toString();
+  const url = `${window.location.pathname}${qs ? `?${qs}` : ""}`;
+  if (replace) window.history.replaceState(null, "", url);
+  else window.history.pushState(null, "", url);
+}
+
+export function useUrlFilters() {
+  const [filters, setFilters] = useState(readParams);
+
+  useEffect(() => {
+    const onPop = () => setFilters(readParams());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const update = useCallback((patch, options) => {
+    setFilters((prev) => {
+      const next = { ...prev, ...patch };
+      if (!("page" in patch)) next.page = 1; // reset page on filter change
+      writeParams(next, options);
+      return next;
+    });
+  }, []);
+
+  const toggleTag = useCallback((tag) => {
+    setFilters((prev) => {
+      const has = prev.tags.includes(tag);
+      const tags = has ? prev.tags.filter((t) => t !== tag) : [...prev.tags, tag];
+      const next = { ...prev, tags, page: 1 };
+      writeParams(next);
+      return next;
+    });
+  }, []);
+
+  const breadcrumbs = [
+    { label: "Home", onClick: () => update({ q: "", category: "", tags: [], page: 1 }) },
+    ...(filters.category
+      ? [{ label: filters.category, onClick: () => update({ tags: [], page: 1 }) }]
+      : []),
+    ...(filters.q ? [{ label: `Search: "${filters.q}"`, current: true }] : []),
+  ];
+
+  return { filters, update, toggleTag, breadcrumbs };
+}
+```
+- **Complexity:** $O(F)$ where $F$ is active filter count.
+- **Edge Cases:** Using `replaceState` for rapid typing (`q`) so Back button doesn't undo character-by-character; `pushState` for clicking category/tag/breadcrumb; `popstate` sync on browser navigation; SSR safety (`typeof window !== "undefined"`).
+- **Follow-Up:** Add **removable active filter chips** and debounced `q` sync while keeping local input responsive.
+
+### E7. Feature Flag / Experimentation Client SDK
+- **Difficulty:** Medium-Hard | **Pattern:** Deterministic Hashing (FNV-1a) + Override Precedence + Deduplicated Exposure
+- **Intuition:** Flags must bucket users **deterministically** (same `userId + flagKey` always lands in the same bucket `0..99`) without network calls per check. Resolution precedence: **local QA override → kill switch → allowlist → percentage rollout → default**. Emit exposure analytics **once per `(flagKey, variant)`** per session.
+
+```js
+// Deterministic 32-bit FNV-1a hash -> [0, 99]
+function hashToBucket(str) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0) % 100;
+}
+
+export class FeatureFlagClient {
+  constructor({ flags = {}, userId = "anon", onExposure = () => {} } = {}) {
+    this.flags = new Map(Object.entries(flags));
+    this.overrides = new Map();
+    this.exposed = new Set();
+    this.userId = userId;
+    this.onExposure = onExposure;
+  }
+
+  setOverride(key, value) {
+    this.overrides.set(key, value);
+  }
+
+  updateConfig(flagsObj) {
+    this.flags = new Map(Object.entries(flagsObj));
+  }
+
+  getVariant(key, fallback = false) {
+    if (this.overrides.has(key)) return this.overrides.get(key);
+
+    const cfg = this.flags.get(key);
+    if (!cfg || cfg.enabled === false) return fallback;
+
+    let result = fallback;
+    if (cfg.allowlist?.includes(this.userId)) {
+      result = cfg.variant ?? true;
+    } else if (typeof cfg.rollout === "number") {
+      const bucket = hashToBucket(`${this.userId}:${key}`);
+      result = bucket < cfg.rollout ? (cfg.variant ?? true) : fallback;
+    } else {
+      result = cfg.variant ?? true;
+    }
+
+    // Deduplicate exposure events per session
+    const exposureKey = `${key}:${String(result)}`;
+    if (!this.exposed.has(exposureKey)) {
+      this.exposed.add(exposureKey);
+      this.onExposure({ key, variant: result, userId: this.userId, ts: Date.now() });
+    }
+    return result;
+  }
+
+  isEnabled(key) {
+    return Boolean(this.getVariant(key, false));
+  }
+}
+```
+- **Complexity:** `getVariant`: $O(L)$ hash over key length; Space $O(F)$ flags + exposed set.
+- **Edge Cases:** Salting hash with `${userId}:${key}` so unrelated flags aren't correlated to the same 10% of users; signed 32-bit overflow handled by `hash >>> 0`; kill switch (`enabled: false`) beating percentage rollout; SSR hydration mismatch if flag config differs between server and client.
+- **Follow-Up:** Support **multi-variant weighted rollouts** (`[{ name: "A", weight: 50 }, { name: "B", weight: 50 }]`) and **subscriber listeners** for live hot-reload updates via SSE/WebSocket.
+
+### E8. Batch Analytics Event Queue w/ `sendBeacon`
+- **Difficulty:** Medium | **Pattern:** Buffered Batching + Unload-Safe Flush + Retry Queue
+- **Intuition:** Firing `fetch()` per click wastes connections and drops events on tab close. Buffer events in memory and flush when (a) queue hits `maxBatchSize`, (b) `flushIntervalMs` elapses, or (c) `visibilitychange` (`hidden`) / `pagehide` fires—using `navigator.sendBeacon` for unload safety (falling back to `fetch(..., { keepalive: true })`).
+
+```js
+export class AnalyticsQueue {
+  constructor({ endpoint, maxBatchSize = 20, flushIntervalMs = 5000, maxQueue = 500 } = {}) {
+    this.endpoint = endpoint;
+    this.maxBatchSize = maxBatchSize;
+    this.flushIntervalMs = flushIntervalMs;
+    this.maxQueue = maxQueue;
+    this.queue = [];
+    this.timer = null;
+
+    this._onVisibility = () => {
+      if (document.visibilityState === "hidden") this.flush({ useBeacon: true });
+    };
+    this._onPageHide = () => this.flush({ useBeacon: true });
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this._onVisibility);
+      window.addEventListener("pagehide", this._onPageHide);
+    }
+  }
+
+  track(event, props = {}) {
+    if (this.queue.length >= this.maxQueue) this.queue.shift(); // drop oldest under backpressure
+    this.queue.push({ event, props, ts: Date.now() });
+
+    if (this.queue.length >= this.maxBatchSize) {
+      this.flush();
+    } else if (!this.timer) {
+      this.timer = setTimeout(() => this.flush(), this.flushIntervalMs);
+    }
+  }
+
+  async flush({ useBeacon = false } = {}) {
+    clearTimeout(this.timer);
+    this.timer = null;
+    if (this.queue.length === 0) return;
+
+    const batch = this.queue.splice(0, this.maxBatchSize);
+    const body = JSON.stringify({ events: batch });
+
+    if (useBeacon && typeof navigator !== "undefined" && navigator.sendBeacon) {
+      const blob = new Blob([body], { type: "application/json" });
+      const ok = navigator.sendBeacon(this.endpoint, blob);
+      if (ok) return;
+      // if beacon rejected (e.g. >64KB payload), fall through to keepalive fetch
+    }
+
+    try {
+      const res = await fetch(this.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: useBeacon,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } catch {
+      // Re-queue at front up to cap for next flush
+      this.queue = [...batch, ...this.queue].slice(0, this.maxQueue);
+    }
+  }
+
+  destroy() {
+    clearTimeout(this.timer);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this._onVisibility);
+      window.removeEventListener("pagehide", this._onPageHide);
+    }
+  }
+}
+```
+- **Complexity:** `track`: $O(1)$ amortized; flush bounded by `maxBatchSize`.
+- **Edge Cases:** `sendBeacon` 64KB browser payload cap (returns `false` when exceeded); prefer `pagehide`/`visibilitychange` over deprecated `unload`; bounding `maxQueue` so offline users don't OOM the tab.
+- **Follow-Up:** Add **exponential backoff** on repeated network failures and persist unsent batches in `IndexedDB` for offline-first analytics.
+
+### E9. Mini Testing Framework (`describe` / `it` / `expect`)
+- **Difficulty:** Medium | **Pattern:** Tree Suite Registration + Async Sequential Runner + Deep Matchers
+- **Intuition:** Separate **collection phase** (`describe` builds a tree of suites and hooks) from **execution phase** (`run` walks the tree sequentially, executing parent-to-child `beforeEach` and child-to-parent `afterEach`). Awaiting every test handles sync and async tests uniformly without race conditions.
+
+```js
+function deepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || !a || typeof b !== "object" || !b) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+}
+
+export function createTestRunner() {
+  const root = { name: "root", tests: [], children: [], beforeEach: [], afterEach: [] };
+  let current = root;
+
+  const describe = (name, fn) => {
+    const suite = { name, tests: [], children: [], beforeEach: [], afterEach: [] };
+    current.children.push(suite);
+    const prev = current;
+    current = suite;
+    try { fn(); } finally { current = prev; }
+  };
+
+  const it = (name, fn) => current.tests.push({ name, fn });
+  const beforeEach = (fn) => current.beforeEach.push(fn);
+  const afterEach = (fn) => current.afterEach.push(fn);
+
+  const expect = (actual) => ({
+    toBe(expected) {
+      if (!Object.is(actual, expected)) {
+        throw new Error(`Expected ${String(expected)} but got ${String(actual)}`);
+      }
+    },
+    toEqual(expected) {
+      if (!deepEqual(actual, expected)) {
+        throw new Error(`Expected ${JSON.stringify(expected)} but got ${JSON.stringify(actual)}`);
+      }
+    },
+    toThrow() {
+      let threw = false;
+      try { actual(); } catch { threw = true; }
+      if (!threw) throw new Error("Expected function to throw");
+    },
+  });
+
+  async function runSuite(suite, parentBefore, parentAfter, results, prefix) {
+    const befores = [...parentBefore, ...suite.beforeEach];
+    const afters = [...suite.afterEach, ...parentAfter];
+    const label = prefix ? `${prefix} > ${suite.name}` : suite.name;
+
+    for (const test of suite.tests) {
+      try {
+        for (const h of befores) await h();
+        await test.fn();
+        results.passed.push(`${label} > ${test.name}`);
+      } catch (err) {
+        results.failed.push({ name: `${label} > ${test.name}`, error: err.message });
+      } finally {
+        for (const h of afters) await h();
+      }
+    }
+    for (const child of suite.children) {
+      await runSuite(child, befores, afters, results, label);
+    }
+  }
+
+  async function run() {
+    const results = { passed: [], failed: [] };
+    await runSuite(root, [], [], results, "");
+    return results;
+  }
+
+  return { describe, it, beforeEach, afterEach, expect, run };
+}
+```
+- **Complexity:** $O(T + H)$ where $T$ is total tests and $H$ is hook invocations.
+- **Edge Cases:** `afterEach` MUST run in `finally` even if test throws; hook scoping across nested `describe` blocks; async `it` rejecting a Promise; `Object.is` catching `NaN` and `+0/-0`.
+- **Follow-Up:** Add `it.only` / `it.skip` filtering, per-test timeouts (`Promise.race`), and `.not` matcher proxy negation.
+
+### E10. Rate-Limited WebSocket Reconnect Manager
+- **Difficulty:** Hard | **Pattern:** State Machine + Jittered Exponential Backoff + Token Bucket + Offline Queue
+- **Intuition:** Raw WebSockets drop silently on mobile switches and can DDoS your own server on deploy restarts. Build a small state machine (`IDLE → CONNECTING → OPEN → RECONNECTING → CLOSED`) with: (1) full-jitter exponential backoff, (2) a token-bucket rate limiter on outbound sends, (3) a bounded offline buffer flushed on reconnect, and (4) explicit `close()` that suppresses auto-reconnect.
+
+```js
+export class ReconnectingSocket {
+  constructor(url, {
+    baseDelay = 500,
+    maxDelay = 30000,
+    maxQueue = 100,
+    tokensPerSec = 10,
+    maxBurst = 20,
+    onMessage = () => {},
+    onStateChange = () => {},
+  } = {}) {
+    this.url = url;
+    this.baseDelay = baseDelay;
+    this.maxDelay = maxDelay;
+    this.maxQueue = maxQueue;
+    this.onMessage = onMessage;
+    this.onStateChange = onStateChange;
+
+    this.ws = null;
+    this.state = "IDLE";
+    this.attempt = 0;
+    this.manualClose = false;
+    this.reconnectTimer = null;
+    this.queue = [];
+
+    // Token bucket state for outbound rate limiting
+    this.tokens = maxBurst;
+    this.maxBurst = maxBurst;
+    this.tokensPerSec = tokensPerSec;
+    this.lastRefill = Date.now();
+  }
+
+  _setState(next) {
+    this.state = next;
+    this.onStateChange(next);
+  }
+
+  _consumeToken() {
+    const now = Date.now();
+    const elapsed = (now - this.lastRefill) / 1000;
+    this.tokens = Math.min(this.maxBurst, this.tokens + elapsed * this.tokensPerSec);
+    this.lastRefill = now;
+    if (this.tokens < 1) return false;
+    this.tokens -= 1;
+    return true;
+  }
+
+  connect() {
+    this.manualClose = false;
+    clearTimeout(this.reconnectTimer);
+    this._setState(this.attempt > 0 ? "RECONNECTING" : "CONNECTING");
+
+    const ws = new WebSocket(this.url);
+    this.ws = ws;
+
+    ws.onopen = () => {
+      this.attempt = 0;
+      this._setState("OPEN");
+      while (this.queue.length > 0 && ws.readyState === WebSocket.OPEN) {
+        if (!this._consumeToken()) break;
+        ws.send(this.queue.shift());
+      }
+    };
+
+    ws.onmessage = (evt) => this.onMessage(evt.data);
+
+    ws.onclose = () => {
+      this.ws = null;
+      if (this.manualClose) {
+        this._setState("CLOSED");
+        return;
+      }
+      this._scheduleReconnect();
+    };
+
+    ws.onerror = () => ws.close(); // triggers uniform onclose path
+  }
+
+  _scheduleReconnect() {
+    this.attempt += 1;
+    const cap = Math.min(this.maxDelay, this.baseDelay * 2 ** (this.attempt - 1));
+    const jittered = Math.random() * cap; // full jitter avoids reconnect storms
+    this._setState("RECONNECTING");
+    this.reconnectTimer = setTimeout(() => this.connect(), jittered);
+  }
+
+  send(payload) {
+    const data = typeof payload === "string" ? payload : JSON.stringify(payload);
+    if (this.ws?.readyState === WebSocket.OPEN && this._consumeToken()) {
+      this.ws.send(data);
+      return true;
+    }
+    if (this.queue.length >= this.maxQueue) this.queue.shift();
+    this.queue.push(data);
+    return false;
+  }
+
+  close() {
+    this.manualClose = true;
+    clearTimeout(this.reconnectTimer);
+    this.ws?.close();
+    this._setState("CLOSED");
+  }
+}
+```
+- **Complexity:** `send` / `_consumeToken`: $O(1)$; reconnect storm prevented via full jitter.
+- **Edge Cases:** Calling `close()` must NOT schedule reconnect; double-calling `onerror` then `onclose` handled uniformly by delegating to `onclose`; bounded queue preventing memory leak while disconnected; token refill computed via wall-clock delta (no background `setInterval`!).
+- **Follow-Up:** Add **heartbeat ping/pong** timeout to detect half-open TCP connections where `onclose` never fires, and attach a **message ID** for server-side idempotency on replay.
+
+---
+
+## Expansion Part 2: How Interviewers Actually Grade Live Frontend / Machine Coding
+
+| Grading Axis | Strong Hire (4/4) Behavior | No Hire (1–2/4) Behavior |
+| :--- | :--- | :--- |
+| **1. Architecture & State Boundaries** | Defines minimal state shape upfront (derived values via `useMemo`, not duplicated `useState`). Separates data hook from UI shell cleanly. | Dumps API fetch, timers, filtering, and JSX into one 250-line component with circular `useEffect` chains. |
+| **2. Async Safety & Cleanup** | Proactively prevents race conditions (`AbortController` / request IDs), handles loading/error/empty states, cleans up every listener/timer/observer. | Fires raw `fetch` with no cancellation, leaves `setInterval` leaking, ignores error states and crashes on empty arrays. |
+| **3. Edge Cases & Browser Reality** | Thinks about quota errors, `document.hidden`, offline/retry, double-clicks, StrictMode double-mount, and mobile touch vs. desktop pointer. | Only codes the happy path on fast Wi-Fi with hardcoded mock arrays. |
+| **4. Accessibility & UX Polish** | Adds keyboard navigation (`Arrow`, `Escape`, `Home/End`), semantic roles, `aria-live`, focus handling, and disables buttons during pending actions. | Mouse-only `div onClick`, no labels, no focus ring, layout jumps on every render. |
+| **5. Iteration & Communication** | Ships a working MVP by minute 20–25, then layers persistence, debounce, keyboard, and tests smoothly while explaining trade-offs. | Over-engineers folder structure or Redux boilerplate for 25 minutes and never renders a working screen. |
+
+---
+
+## Expansion Part 3: 10 Verbatim "Think-Aloud Scripts" & Rescue Moves
+
+1. **Scoping the UI prompt (first 3 minutes):**
+   > *"Let me pin down the MVP vs. nice-to-haves: for the first 20 minutes I'll build [core interaction + loading/error/empty states]. Once that works end-to-end, I'll layer in [keyboard nav / persistence / race-condition cancellation]. Any preference on API shape?"*
+2. **Defining minimal React state:**
+   > *"I'm keeping state minimal—just `{ items, query, page }`. Everything else like `filteredItems` and `totalPages` is derived during render so it can never drift out of sync."*
+3. **Justifying `useRef` over `useState`:**
+   > *"This value (`inFlightRef` / `timerRef` / `latestCallbackRef`) shouldn't trigger a re-render when it changes, so a `useRef` gives me synchronous reads and avoids stale closures."*
+4. **Calling out a race condition proactively:**
+   > *"If the user types quickly or switches tabs, an older response could resolve after a newer one. I'm wiring an `AbortController` in the effect cleanup so stale requests are cancelled immediately."*
+5. **Stuck on CSS / layout for 2 minutes (Pivot cleanly):**
+   > *"Let me keep the CSS bare flexbox for now so we preserve time for the core state machine and edge cases, and I'll come back to polish spacing once the logic passes."*
+6. **Caught a stale closure bug mid-demo:**
+   > *"Good catch—my `setTimeout` callback captured the initial `interval` closure. Storing the latest handler in a `ref` keeps the timer stable without tearing down the polling loop on every render."*
+7. **Choosing `setTimeout` over `setInterval`:**
+   > *"With async network calls, `setInterval` can pile up overlapping requests when latency exceeds the interval. Self-scheduling `setTimeout` in `finally` guarantees strictly sequential polls."*
+8. **Out of time for tests with 5 minutes left:**
+   > *"Since time is tight, let me walk through the 4 key scenarios I'd unit-test in Vitest/RTL: happy path, rapid double-click guard, network error + retry, and unmount cleanup."*
+9. **Handling a "scale to 10,000 rows" follow-up:**
+   > *"Rendering 10,000 DOM nodes will blow up layout/paint time. I'd keep cursor pagination on the API and add window virtualization (`translateY` + overscan) so only ~25 rows exist in the DOM at once."*
+10. **Handling an interviewer hint about accessibility:**
+    > *"Great point—right now this only works with a mouse. Replacing the clickable `div` with a native `button`, adding `aria-expanded` / `aria-live`, and wiring `ArrowLeft`/`ArrowRight` makes it fully keyboard and screen-reader accessible."*
+
+---
+
+## Expansion Part 4: Night-Before-Interview Rapid-Fire Pattern Flashcards
+
+| # | Requirement / Trigger | Go-To Pattern / Browser API | Key Invariant / Gotcha |
+| :- | :--- | :--- | :--- |
+| 1 | Undo / Redo editor or canvas | `{ past, present, future }` atomic state | Cap `past`, clear `future` on branch, skip `Object.is` no-ops |
+| 2 | Infinite scroll feed | `IntersectionObserver` sentinel + `rootMargin` | Guard with `inFlightRef`; pause observer on error |
+| 3 | Async typeahead / live search | Debounce + `AbortController` + request ID ref | `onMouseDown` (`preventDefault`) before input `onBlur` |
+| 4 | Async polling / live status | Recursive `setTimeout` + `visibilitychange` | Never `setInterval`; add jittered backoff on error |
+| 5 | Unload-safe analytics flush | Batch queue + `navigator.sendBeacon` | Flush on `pagehide`/`visibilitychange`, not `unload` |
+| 6 | Shareable filters / pagination | `URLSearchParams` + `history.pushState` | `replaceState` for typing; listen to `popstate`; reset `page=1` |
+| 7 | Feature flags / A/B bucketing | Deterministic FNV-1a hash `${userId}:${flag}` | Dedupe exposure events; kill switch beats rollout |
+| 8 | Reconnecting WebSocket client | State machine + full jitter + token bucket | `manualClose` suppresses reconnect; bounded offline queue |
+| 9 | Multi-step form draft | Config-driven steps + `localStorage` | `try/catch` storage; re-validate all steps on submit |
+| 10 | Image carousel / slider | Modulo wrap + Pointer Events + `translateX` | `touch-action: pan-y`; `draggable={false}`; pause on focus |
+| 11 | Custom test runner | Collect tree → sequential async run | Always run `afterEach` inside `finally` |
+| 12 | 10k+ list performance | Virtual windowing (`translateY` + overscan) | Prefix sums + binary search for variable heights |
+| 13 | Deeply nested comments/tasks | Normalized `{ byId, rootIds }` map | $O(1)$ updates; never deep-clone whole tree |
+| 14 | External store in React 18/19 | `useSyncExternalStore` + selector equality | Prevents tearing during concurrent renders |
+| 15 | Prevent stale closures in timers | Store latest callback in `useRef` | Keep effect deps minimal so timers don't reset |
+| 16 | EventEmitter `once` removal | Store `_original` wrapper reference | Copy listener list before iterating in `emit()` |
+| 17 | Deep clone / `JSON.stringify` cycles | `WeakMap` / ancestor `Set` (`delete` in `finally`) | Shared sibling (DAG) is NOT a circular ref |
+| 18 | LRU Cache in JS | `Map` insertion order | Delete + re-set key on hit; update must NOT evict |
+| 19 | Safe dot/bracket path `set()` | Block `__proto__`, `constructor`, `prototype` | Prevents prototype pollution vulnerability |
+| 20 | Toast / notification stack | Portal + `aria-live="polite"` + elapsed ref | Track remaining ms so hover pause/resume is exact |

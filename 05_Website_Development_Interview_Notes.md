@@ -1237,3 +1237,489 @@ Code Splitting & Chunk Graph
 - **Keyset Pagination over `OFFSET`:** `WHERE (created_at, id) < ($c_at, $c_id) ORDER BY created_at DESC, id DESC LIMIT 20` stays `O(log N)` at page 10,000 (whereas `OFFSET 200000` scans & discards 200k rows!).
 - **Expand-and-Contract Migrations:** Never rename/drop a live column in one deploy. Step 1: add new column + dual-write. Step 2: backfill. Step 3: switch reads. Step 4: drop old column in a later deploy.
 - **Connection Pooling:** Serverless functions (Vercel/Lambda) open 1 connection per invocation → exhausts Postgres `max_connections` fast! Always sit behind **PgBouncer** / **RDS Proxy** / Neon HTTP pooler.
+
+
+---
+
+## PART H: Crack the Interview: 2025–2026 Deep Research Expansion
+
+> [!IMPORTANT]
+> **How to use this section:** Don't memorize buzzwords — memorize **trade-offs, failure modes, and concrete numbers**. In 2025–2026 loops, interviewers assume you can write a React component; they separate **Mid → Senior → Staff** on browser internals (INP, Speculation Rules, HTTP/3), identity/privacy shifts (Passkeys, FedCM, partitioned cookies), and architectural boundaries (Edge vs Origin, BFF vs Direct API).
+
+---
+
+### H.1 2025–2026 Modern Shifts & Production Trade-Offs
+
+| Modern Shift (2025–2026) | What Changed | Production Upside | Real Trade-Off / Failure Mode |
+| :--- | :--- | :--- | :--- |
+| **INP replacing FID** (Core Web Vitals) | FID measured *only* the input delay of the *first* interaction. **INP (Interaction to Next Paint)** measures the **worst (p98-like) latency across the entire page visit** across all three phases: `input delay + processing duration + presentation delay`. Good ≤ **200 ms**, Needs Improvement 200–500 ms, Poor > 500 ms. | Catches sluggish clicks, dropdowns, modals, and heavy post-hydration main-thread blocking that FID completely missed. | Optimizing only hydration/FCP won't save you. Heavy third-party scripts, synchronous `localStorage`/analytics work in click handlers, or giant React re-renders during typing spike INP immediately. |
+| **Speculation Rules API** (`<script type="speculationrules">`) | Declarative JSON instructing Chromium browsers to **prefetch** (HTML/subresources) or **prerender** (execute JS & render hidden tab in memory) upcoming navigations. Replaces brittle `<link rel="prefetch">`. Supports `eagerness`: `immediate`, `eager`, `moderate` (hover/pointerdown), `conservative` (pointerdown). | Near-0 ms perceived MPA/MPA-like navigations (huge LCP win on next page). | **Server load & side-effect hazards!** Prerendering triggers analytics pageviews, burns API quotas, consumes user RAM/battery, and can fire accidental mutations if GET endpoints have side effects. Guard analytics with `document.prerendering` + `prerenderingchange` event; exclude `/logout`, `/checkout`, and dynamic stateful routes via `where: { not: { href_matches: ... } }`. |
+| **HTTP/3 (QUIC over UDP)** | Replaces TCP + TLS 1.2/1.3 with QUIC over UDP port 443. Built-in TLS 1.3 (1-RTT handshake, 0-RTT resumption), **independent per-stream loss recovery** (eliminates TCP head-of-line blocking), and **Connection ID migration** (seamless Wi-Fi → 5G handoff). | Major win on lossy/mobile networks and roaming connections; faster initial connection setup. | Corporate firewalls/proxies occasionally block UDP/443 (must fall back gracefully to HTTP/2 via `Alt-Svc` header). Slightly higher CPU cost per byte on origin/LB vs mature kernel TCP offload. **0-RTT early data is replayable** — reject non-idempotent requests (`POST`/`DELETE`) with `425 Too Early`. |
+| **Passkeys / WebAuthn** (FIDO2) | Public-key cryptography replacing shared-secret passwords. Device/platform authenticator stores private key (Secure Enclave / StrongBox) synced via iCloud Keychain / Google Password Manager / 1Password; server stores only **public key + credential ID + sign count**. Origin-bound (`rpId`) prevents phishing by design. | Zero password stuffing, zero SMS SIM-swap risk, dramatically higher login conversion and lower support cost. | **Account recovery & cross-ecosystem UX** are the real engineering problems. You still need step-up/backup recovery flows, device-loss handling, conditional UI (`autocomplete="webauthn"`), and strict server checks for `origin`, `rpIdHash`, `userVerified`, and `challenge` replay prevention. |
+| **FedCM & 3rd-Party Cookie Evolution** | Chrome shifted from a blanket hard deprecation to **user-choice tracking protection**, while Safari (ITP) and Firefox (ETP) already block third-party cookies by default. **FedCM (Federated Credential Management)** provides a browser-native UI/API for federated SSO without relying on 3rd-party cookies. For embedded cross-site state, teams adopt **CHIPS (`Partitioned`)** and the **Storage Access API**. | Future-proofs SSO, embeds, and auth against cross-site cookie blocking without hacky popup/bounce flows. | FedCM changes the UX control (browser owns the account chooser dialog, not your custom CSS button). Partitioned cookies break legitimate shared state across two distinct top-level sites (requiring explicit user grant via Storage Access API or top-level redirect/OAuth flow). |
+| **Edge Computing Patterns** (Workers / Middleware) | Running lightweight JS/V8 isolates or WASM at 200+ PoPs *close to the user* (Cloudflare Workers, Vercel Edge Middleware, Fastly Compute). Great for auth token verification, A/B bucketing, geo-routing, bot defense, and personalized HTML shell rewriting. | Sub-20 ms global TTFB for edge-cacheable/routing logic; shields origin from bots and unauthenticated traffic. | **Data gravity kills naive edge SSR.** If an Edge worker makes 3 sequential queries to a single-region Postgres DB in `us-east-1`, a user in Tokyo pays `3 × 180 ms = 540 ms` — *slower* than regional SSR! Only push logic to the edge when data is local (KV/D1/regional replica/JWT stateless verify). Also watch Node API gaps and strict CPU time limits (e.g., 10–50 ms CPU budget). |
+| **BFF vs Direct API** (Backend-for-Frontend) | Dedicated server layer tailored to a single UI client (Web BFF, Mobile BFF) vs browser calling microservices/public REST/GraphQL APIs directly. | Terminates OAuth tokens in **`HttpOnly; Secure; SameSite` cookies** (eliminating XSS token theft), aggregates/shapes responses to kill over-fetching and chatty waterfalls, hides internal service topology, and decouples frontend releases from microservice contracts. | Extra deployable hop (adds ~2–10 ms + operational/on-call surface). Teams often turn BFFs into **"fat monoliths"** by leaking core business rules/domain invariants into them. Keep BFF strictly as orchestration/auth-session/view-model shaping — never the system of record. |
+
+```
+[Browser]
+  │  (1) Speculation Rules prefetch/prerender  ──► Edge Cache / CDN (HTTP/3 QUIC, Alt-Svc)
+  │  (2) Auth: Passkey (WebAuthn) / FedCM SSO  ──► HttpOnly; Secure; SameSite=Lax Cookie
+  ▼
+[Edge Layer (V8 Isolate / Middleware)]
+  ├─ Good here: JWT verify, geo-routing, A/B flag, rate-limit, HTML header rewrite
+  └─ NOT here:  Multi-roundtrip SQL to single-region primary DB ("data gravity trap")
+  ▼
+[BFF (Web-specific Orchestrator)]  ── parallel Promise.allSettled() ──► [Orders / Catalog / Auth Services]
+```
+
+**Production Optimization Checklist for INP (The Exact 2025–2026 Playbook):**
+1. **Measure the real field bottleneck first:** Use `web-vitals` (`onINP`) with **LoAF (Long Animation Frames API)** attribution — not just Lighthouse lab TBT (TBT is only a *proxy* during load, whereas INP spans the entire session!).
+2. **Input Delay:** Defer non-critical hydration/analytics; break up long tasks (`> 50 ms`) with `scheduler.yield()` (fallback: `setTimeout(0)`).
+3. **Processing Duration:** Avoid synchronous layout thrashing (`offsetHeight` right after style writes); wrap non-urgent state updates in React `startTransition` so the urgent UI response (e.g., active tab highlight, typed keystroke) paints first.
+4. **Presentation Delay:** Keep DOM size small (< ~1,500 nodes where feasible), virtualize long lists, use `content-visibility: auto` for below-the-fold sections, and animate only compositor properties (`transform`, `opacity`).
+
+---
+
+### H.2 10 Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+#### Q1: "Explain INP and how you diagnose and fix a poor INP score in production."
+- **60-Second Answer:**
+  "INP — Interaction to Next Paint — replaced FID as a Core Web Vital because FID only measured the input delay of the *first* user interaction. INP measures the responsiveness of **every** tap, click, and keypress during the entire visit and reports roughly the worst interaction latency (p98 for heavy sessions). Good is ≤ 200 ms. I break every slow interaction into three phases: **input delay** (main thread was already busy), **processing duration** (our event handlers ran too long), and **presentation delay** (style, layout, and paint took too long). In production I collect `web-vitals` `onINP` paired with Chrome's **Long Animation Frames (LoAF)** API so I see the exact culprit script and function name, then I yield long tasks with `scheduler.yield()`, move non-urgent React updates into `startTransition`, and strip DOM/layout thrashing."
+- **3-Minute Deep-Dive Extension:**
+  "Two subtleties interviewers miss: first, **INP counts discrete interactions**, so a scroll/hover doesn't count, *but* a `pointerdown` during a heavy hydration chunk does. Second, **layout thrashing** hides inside presentation delay — if your click handler toggles a class and immediately reads `getBoundingClientRect()` to position a popover, you force a synchronous reflow inside processing duration. On React apps, a classic fix for a sluggish filter dropdown is splitting urgent feedback (`setSelected(item)`) from expensive table re-filtering (`startTransition(() => setFilter(item))`) — that lets the browser paint the visual selection inside one frame (< 16 ms) instead of blocking until the entire 400-row table reconciles. Finally, I validate fixes in **CrUX/RUM field data** over 28 days segmented by device class (low-end Android throttled 4x–6x CPU), because lab Lighthouse TBT often looks green while real mid-tier phones sit at 380 ms INP."
+
+#### Q2: "How does the Speculation Rules API work, and what can go wrong if you turn it on blindly?"
+- **60-Second Answer:**
+  "Speculation Rules is a declarative JSON `<script type="speculationrules">` block (or `Speculation-Rules` HTTP header) telling Chromium to **prefetch** or **prerender** likely next navigations. Unlike `<link rel="prefetch">`, prerendering actually executes JS and builds the rendered page in a hidden background tab so clicking the link feels instant. I usually start with `eagerness: "moderate"` (triggers on hover ~200 ms or pointerdown) rather than `immediate` or `eager`, because it balances hit-rate against wasted bandwidth and server load. The biggest hazards are **side effects on GET requests**, **inflated analytics**, and **stale state**."
+- **3-Minute Deep-Dive Extension:**
+  "Specifically, three guardrails are mandatory before shipping to production:
+  1. **Analytics gating:** Inside a prerendered page, `document.prerendering === true`. Don't fire `page_view` or ad impressions until the `prerenderingchange` event fires (activation), otherwise your bounce rate and conversion denominator get completely corrupted.
+  2. **Route & mutation safety:** Use `where` rules with `not: { href_matches: ["/logout", "/checkout/*", "/api/*"] }` and `not: { selector_matches: "[rel~=nofollow]" }`. Never prerender URLs with side effects.
+  3. **Memory/server budget:** Chrome caps concurrent prerenders, *but* your origin still sees speculative spikes — especially on `eager` rules for high-traffic list pages. I roll it out behind a feature flag, watch origin RPS, CDN hit ratio, and `navigation_type === 'prerender'` LCP deltas, and expose `Vary`/cache headers properly so personalized user data never gets cached wrongly."
+
+#### Q3: "Why does HTTP/3 use QUIC over UDP instead of TCP, and what production pitfalls exist?"
+- **60-Second Answer:**
+  "HTTP/2 solved *application-layer* head-of-line blocking with multiplexing, but all streams still ride on **one TCP connection**. If a single packet drops on a spotty mobile link, the OS kernel stalls *every* stream waiting to reassemble TCP in order. HTTP/3 runs **QUIC over UDP** with independent stream sequencing, so losing a packet on an image stream doesn't freeze your API JSON stream. It also merges the TCP + TLS handshakes into **1-RTT** (0-RTT for repeat sessions) and uses a **Connection ID** instead of the 4-tuple (IP+port), so switching from Wi-Fi to 5G doesn't drop in-flight requests."
+- **3-Minute Deep-Dive Extension:**
+  "The trade-offs are real in production:
+  - **UDP blocking:** Roughly 3–7% of strict corporate/hotel networks throttle or block UDP/443. Clients must race or fall back to HTTP/2 over TCP seamlessly via the `Alt-Svc: h3=":443"` header.
+  - **0-RTT replay attacks:** Because QUIC 0-RTT early data can be replayed by a network attacker, you must **only** allow idempotent `GET`/`HEAD` in 0-RTT and reject `POST`/`PUT`/`DELETE` with HTTP `425 Too Early` (or retry them after the 1-RTT handshake completes).
+  - **CPU overhead & observability:** User-space QUIC stacks can burn more CPU than kernel-offloaded TCP unless using tuned libraries (`quiche`/`msquic`/GSO/GRO). I terminate HTTP/3 at the CDN/edge (Cloudflare/CloudFront/Envoy) and keep origin connections pooled over HTTP/2 or keep-alive TCP internally."
+
+#### Q4: "How do Passkeys (WebAuthn) work end-to-end, and how do you handle account recovery?"
+- **60-Second Answer:**
+  "Passkeys use **FIDO2/WebAuthn asymmetric cryptography** instead of shared-secret passwords. During registration, the server sends a random single-use `challenge` and `rpId` (domain). The user's device creates a key pair inside hardware/OS storage (Secure Enclave, StrongBox, or synced password manager), keeps the **private key** on device, and sends back the **public key**. During login, the server sends a fresh challenge; the user unlocks with FaceID/TouchID/PIN, signs the challenge, and the server verifies the signature against the stored public key. Because the browser enforces `origin` and `rpIdHash`, passkeys are **phishing-resistant by design** — a lookalike domain never receives a valid signature."
+- **3-Minute Deep-Dive Extension:**
+  "Three server-side verification checks people forget: (1) store and immediately expire the `challenge` in Redis/DB to prevent replay; (2) verify `origin` exactly matches your allowlist and `rpIdHash === SHA256(rpId)`; (3) check the `UP` (User Present) and `UV` (User Verified) flags when doing high-value actions like wire transfers or MFA changes. On the UX side, **account recovery** is where teams actually fail: synced passkeys (iCloud/Google) handle 90% of device upgrades, *but* users still lose access to their OS account or switch Android ↔ iOS. So I design multi-factor recovery (verified email + secondary passkey/hardware key OR identity-proofing flow + cooling-off period) and ship **Conditional UI** (`autocomplete="username webauthn"`) so passkeys show naturally inside the existing login input without jarring modals."
+
+#### Q5: "With third-party cookie restrictions and FedCM, how do you architect cross-site SSO and embedded widgets?"
+- **60-Second Answer:**
+  "Even though Chrome pivoted to user-choice controls, Safari and Firefox have blocked third-party cookies for years — so **never build core flows assuming unpartitioned 3rd-party cookies exist**. For federated login ('Sign in with Google/Enterprise IdP'), I use **FedCM** or standard **top-level OAuth 2.0 + PKCE redirects** returning to our first-party domain, which sets an `HttpOnly; Secure; SameSite=Lax` session cookie. For embedded widgets (like a support chat or payment iframe) that legitimately need state *within* one host site, I mark the cookie **`Partitioned` (CHIPS)** so it's keyed by `(top-level site, iframe site)`. If it truly must share state across multiple top-level sites, I gate it behind the **Storage Access API** after an explicit user click."
+- **3-Minute Deep-Dive Extension:**
+  "Let's compare the trade-offs of FedCM vs classic OAuth popup/redirect: with FedCM, the browser owns the account-chooser prompt, queries the IdP's well-known JSON config, and sends a credentialed request **without leaking the user's browsing history** to the IdP until the user explicitly consents. The caveat is reduced visual customization and handling `auto-reauthn` vs `mediation: 'required'` cleanly on logout so users don't get trapped in an auto-login loop. Also remember: **token storage** — never put refresh tokens in `localStorage`; if you're building a multi-tenant SaaS where customers embed your app on *their* custom domain, prefer a CNAME first-party domain or BFF proxy over fragile cross-origin cookie hacks."
+
+#### Q6: "When should you run logic at the Edge vs Regional Origin? Explain 'data gravity'."
+- **60-Second Answer:**
+  "I put logic at the Edge when it is **stateless, CPU-light, and latency-sensitive** — JWT verification, bot/WAF filtering, geo-based redirects, A/B experiment bucketing, and modifying cache/security headers. I keep logic at the **Regional Origin** whenever it needs **transactional consistency or multiple database round-trips**. That's **data gravity**: if your Edge worker executes in Singapore and hits a single Postgres primary in `us-east-1` three times sequentially, the user pays three trans-Pacific RTTs (~500–600 ms), which is *slower* than running the server right next to the DB in `us-east-1`."
+- **3-Minute Deep-Dive Extension:**
+  "When interviewers ask 'can we just put read replicas everywhere?', I push back with **read-after-write consistency** and **cost**: global replicas work great for read-heavy catalogs/blogs/feature flags (with stale-while-revalidate caching), *not* for inventory decrement, checkout, or wallet balances where replication lag causes double-spends. Also call out runtime limits: Edge V8 isolates often lack full Node.js native addons (`sharp`, `pg` TCP sockets without Hyperdrive/HTTP proxy) and enforce tight CPU time budgets (e.g., 10–50 ms). My rule of thumb: **Compute travels cheap; state travels expensive. Move compute to data unless data is cacheable or read-replicated.**"
+
+#### Q7: "BFF (Backend-for-Frontend) vs Direct API calls from the browser — how do you choose?"
+- **60-Second Answer:**
+  "I choose a **BFF** when (1) security demands keeping OAuth access/refresh tokens **completely out of browser JavaScript** via `HttpOnly` session cookies, (2) a single screen needs to aggregate 4–6 microservices (avoiding mobile/web chatty waterfalls over high-latency links), or (3) web and native clients need genuinely different payloads/auth flows. I choose **Direct API** (via API Gateway) when building a simple single-service CRUD app, a public developer API, or a small team where maintaining an extra runtime/deploy hop slows delivery more than it helps."
+- **3-Minute Deep-Dive Extension:**
+  "The #1 failure mode of a BFF is turning it into a **distributed monolith** by dumping pricing rules, permissions, or domain state transitions into the BFF layer. Suddenly mobile and web diverge on business logic. So my contract is strict: **domain invariants live in core backend services; the BFF only handles session termination, parallel fan-out (`Promise.allSettled` with partial degradation), timeout budgets, and UI-specific DTO shaping.** On latency: place the BFF in the **same VPC/region** as your microservices so BFF-to-service hops are < 1–2 ms internal calls, turning 5 browser RTTs (5 × 120 ms = 600 ms) into 1 browser RTT + 1 parallel internal fan-out (~125 ms)."
+
+#### Q8: "How do you prevent XSS, CSRF, and SSRF in a modern Next.js / Full-Stack web app?"
+- **60-Second Answer:**
+  "Defense in depth across three layers:
+  - **XSS:** Never render unsanitized HTML (`dangerouslySetInnerHTML` → DOMPurify only if rich HTML is unavoidable), enforce a **nonce-based CSP** (`script-src 'nonce-...' 'strict-dynamic'`), and keep auth tokens in `HttpOnly` cookies so even an XSS payload can't read `localStorage` tokens.
+  - **CSRF:** Set session cookies to `SameSite=Lax` (or `Strict` for admin), validate `Origin`/`Sec-Fetch-Site` headers on all state-changing `POST`/`PUT`/`DELETE` routes, and never perform mutations on `GET`.
+  - **SSRF:** Never let Server Actions/API routes `fetch(userUrl)` without strict domain allowlisting, resolving DNS first and blocking RFC1918 private IPs + cloud metadata `169.254.169.254` (and requiring IMDSv2)."
+- **3-Minute Deep-Dive Extension:**
+  "A subtle 2025–2026 pitfall in React Server Components / Next.js: **data serialization leakage & unprotected Server Actions**. Just because a button isn't rendered in the UI doesn't mean its Server Action endpoint isn't publicly callable via HTTP POST! Every Server Action **must** perform AuthN + AuthZ (`WHERE id = $1 AND tenant_id = $2`) and schema validation (`zod`) independently — treat every Server Action like an unauthenticated public REST endpoint. Similarly, never pass a raw ORM `user` object from a Server Component down to a Client Component — it serializes `passwordHash`, `stripeCustomerId`, or internal flags right into the HTML Flight payload! Always map to an explicit public DTO."
+
+#### Q9: "Compare SSR, Streaming SSR (React Suspense), SSG/ISR, and CSR for a high-traffic marketplace."
+- **60-Second Answer:**
+  "I match the rendering strategy **per route and per widget**, not globally. Marketing/SEO landing pages get **SSG/ISR** with tag-based on-demand revalidation (fastest TTFB, cheapest CDN serve). Dynamic listing detail pages use **Streaming SSR with Suspense** — immediately stream the cached shell + SEO `<head>` + hero image (fast LCP), while personalized price/availability/recommendations stream in behind skeletons without blocking the whole page. Authenticated dashboards and heavy interactive map/filter tools stay **CSR** or hybrid client-islands because they aren't SEO-indexed and benefit from aggressive client caching (TanStack Query)."
+- **3-Minute Deep-Dive Extension:**
+  "The hidden trap with **Streaming SSR** is **caching**: once you mark a route dynamic because you read `cookies()` or `headers()` for personalization, you accidentally kill full-page CDN caching for the entire route. That's why Partial Prerendering (PPR) / hybrid static-shell + dynamic-holes is the dominant 2025–2026 pattern: the static frame serves from edge cache at ~15 ms TTFB, while personalized slots stream over the same HTTP response. Also watch **error status codes**: once you start streaming HTTP `200 OK` headers, a later database throw inside a Suspense boundary *cannot* retroactively change the status code to `500` or `404`! Validate critical existence checks (`notFound()`) *before* flushing the stream."
+
+#### Q10: "How do you architect frontend performance & observability so regressions never reach production?"
+- **60-Second Answer:**
+  "I build a **three-gate performance system**: (1) **PR Gate** — bundle-size budgets (`bundlesize`/Next build analyzer diff) + synthetic Lighthouse CI assertions on key routes to catch accidental 300 KB imports or unoptimized hero images before merge. (2) **RUM Gate** — real-user `web-vitals` (LCP, INP, CLS, TTFB) + LoAF attribution tagged by release SHA, route, and device tier, alerting on p75 regressions. (3) **Staged Rollout** — canary 5% → 25% → 100% with automatic rollback if error rate, LCP, or INP spikes."
+- **3-Minute Deep-Dive Extension:**
+  "Average metrics lie — **always track p75 (Core Web Vitals standard) and p95/p99** segmented by *navigation type* (`navigate` vs `reload` vs `back_forward` vs `prerender`), *connection type*, and *cold vs warm cache*. One common staff-level insight: **third-party tags** (chat widgets, GTM, A/B scripts, session replay) cause 50%+ of real-world INP regressions that *never* show up in unit tests or clean CI profiles. Enforce a third-party script governance policy: load non-critical scripts lazily (`afterInteractive`/`lazyOnload` or via Web Worker/Partytown where compatible), give every tag an owner + quarterly byte/CPU budget review, and kill unused pixels ruthlessly."
+
+---
+
+### H.3 6 Interviewer Follow-Up Trap Chains
+
+1. **INP & `useMemo` Trap**
+   - *Initial Q:* "Our search filter feels laggy when typing (INP = 420 ms). How do you fix it?"
+   - *Trap Follow-Up 1:* "Okay, you wrapped the list in `useMemo` and `React.memo`, and INP is *still* 380 ms. Why?"
+   - *Trap Follow-Up 2:* "Then you added `debounce(300ms)` — is INP fixed now?"
+   - *Winning Answer:* "`useMemo` only skips recomputation when inputs don't change — *during typing*, the search query **is** changing on every keystroke! And `debounce` only delays the jank by 300 ms — the moment the timer fires, the synchronous re-render still blocks the main thread if a user clicks or types again. The real fix is: (1) check LoAF/DevTools flamegraph to see whether it's JS processing or DOM presentation delay, (2) keep the input controlled and urgent while wrapping the filtered-list update in `startTransition` or `useDeferredValue`, and (3) virtualize the result list so the browser doesn't lay out 2,000 DOM nodes per frame."
+
+2. **Speculation Rules Side-Effect Trap**
+   - *Initial Q:* "We added Speculation Rules `prerender` with `eager` eagerness across all links. Our conversion rate suddenly dropped 18%!"
+   - *Trap Follow-Up 1:* "Did your site actually break?"
+   - *Trap Follow-Up 2:* "We added a check for `document.prerendering`, but our server DB CPU is still 2.5x higher. What now?"
+   - *Winning Answer:* "Conversion rate didn't really drop — your **denominator exploded** because hidden prerendered pages fired `page_view` analytics even when the user never clicked! Fix analytics by deferring beacons until `prerenderingchange`. For the 2.5x DB CPU, `eager` prerenders every hovered/visible link too aggressively. Dial back to `moderate` (hover/pointerdown) or split rules: `prerender` only top-intent links (e.g., primary CTA / pagination next), `prefetch` secondary links, exclude heavy authenticated endpoints, and cache prerender-eligible HTML aggressively at the CDN."
+
+3. **Edge Computing Data Gravity Trap**
+   - *Initial Q:* "To make our global app faster, let's move our entire Node.js API to Edge Workers."
+   - *Trap Follow-Up 1:* "Your Tokyo p95 latency actually got *worse* by 220 ms. Why?"
+   - *Trap Follow-Up 2:* "Fine, we'll deploy Postgres read replicas in 5 regions. Problem solved?"
+   - *Winning Answer:* "Classic **data gravity**: the Edge Worker ran in Tokyo, but made 3 sequential SQL queries to the single primary in `us-east-1` (`3 × 170 ms` RTT), far slower than running the API co-located inside `us-east-1` (`3 × 1 ms` + `1 × 170 ms` from Tokyo!). Adding 5 read replicas helps *public/read-heavy* routes, **not** writes or read-after-write flows (like checkout or editing a profile — a user immediately sees stale data due to replication lag unless you implement session-sticky primary routing / LSN pinning). Only push stateless routing, auth verification, and cacheable reads to the edge."
+
+4. **HTTP/3 0-RTT Security Trap**
+   - *Initial Q:* "How do we make repeat API calls as fast as possible with HTTP/3?"
+   - *Trap Follow-Up 1:* "Great, you enabled 0-RTT resumption. A security auditor flags a critical vulnerability on your payment endpoint. What is it?"
+   - *Trap Follow-Up 2:* "Can't you just disable HTTP/3 completely?"
+   - *Winning Answer:* "0-RTT early data is **not replay-protected** — a man-in-the-middle can capture and replay a 0-RTT `POST /api/transfer` packet. Disabling HTTP/3 throws away independent stream loss recovery and Wi-Fi→5G migration benefits unnecessarily. The right fix is keeping HTTP/3 enabled while **only permitting safe, idempotent methods (`GET`/`HEAD`) in 0-RTT**, rejecting any unsafe method arriving in early data with HTTP `425 Too Early` (plus mandatory `Idempotency-Key` headers on payment/mutation endpoints)."
+
+5. **Passkeys Account Recovery & Phishing Trap**
+   - *Initial Q:* "Let's replace passwords completely with Passkeys tomorrow."
+   - *Trap Follow-Up 1:* "Users love FaceID, so we kept 'Reset via SMS OTP' as the fallback button right next to it. Are we still phishing-resistant?"
+   - *Trap Follow-Up 2:* "How do you prevent credential stuffing without destroying legitimate recovery?"
+   - *Winning Answer:* "**No — security is only as strong as the weakest fallback!** A phishing kit just tells the victim 'Passkey failed, click SMS fallback' and steals the OTP, completely bypassing WebAuthn's origin-binding. To preserve phishing resistance while allowing recovery: support **multiple synced/roaming passkeys** (e.g., phone + laptop / YubiKey), step up recovery to stronger verification (risk scoring + device trust + time-delayed cooling-off alert to old devices before removing an old passkey), and only retire the fallback silently for accounts explicitly enrolled in 'Passkey-only / Advanced Protection' mode."
+
+6. **Next.js Server Actions AuthZ Trap**
+   - *Initial Q:* "We only render the 'Delete Invoice' Server Action button inside `<AdminPanel />`. Is it secure?"
+   - *Trap Follow-Up 1:* "Why could a non-admin still invoke it?"
+   - *Trap Follow-Up 2:* "Okay, we checked `if (!session)` at the top of the action. Safe now?"
+   - *Winning Answer:* "Never! Server Actions compile to public HTTP POST endpoints — hiding a button in JSX is just UI obfuscation, not security. Any authenticated user can replay the action ID with someone else's `invoiceId`. Checking `if (!session)` only verifies **AuthN (who you are)**, not **AuthZ (what you can touch)** — classic IDOR/BOLA! Always validate input with `zod`, verify **both** role (`session.role === 'ADMIN'`) **and** tenant/ownership directly in the SQL `WHERE id = $1 AND org_id = $2` clause, and return generic errors."
+
+---
+
+### H.4 Leveling / Bar-Raiser Rubric (Mid vs Senior vs Staff)
+
+| Dimension | Mid-Level (L4) — Solid | Senior (L5) — Strong Hire | Staff (L6+) — Bar-Raiser | Reject Signal (Any Level) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Performance (CWV / INP)** | Knows LCP/INP/CLS definitions and good thresholds (200 ms INP). | Uses LoAF/flamegraphs to isolate input vs processing vs presentation delay; applies `startTransition` / `scheduler.yield()` / virtualization. | Designs org-wide perf budgets (PR gate + RUM p75 alerts + 3rd-party tag governance) and quantifies revenue/conversion impact. | Confuses FID with INP; blames "React is slow" or blindly sprays `useMemo`/`debounce` everywhere. |
+| **Network & Protocols** | Knows HTTP/2 multiplexing vs HTTP/1.1. | Explains HTTP/3 QUIC over UDP, HoL blocking elimination, `Alt-Svc` fallback, and 0-RTT `425 Too Early`. | Architects global delivery (CDN edge vs origin, caching keys, connection coalescing, data gravity, cost vs TTFB). | Thinks "Edge = always faster" or has no idea why `POST` in 0-RTT is dangerous. |
+| **Auth & Privacy** | Knows `HttpOnly`, `SameSite`, OAuth flow conceptually. | Designs Passkeys/WebAuthn verification checks (`challenge`, `origin`, `rpIdHash`), FedCM, CHIPS `Partitioned`, and BFF cookie sessions. | Balances security invariants (phishing resistance, recovery cooling-off, zero-trust Server Actions) with conversion UX. | Stores refresh tokens in `localStorage`; treats SMS fallback as phishing-resistant; relies on hidden UI buttons for AuthZ. |
+| **Architecture & Ambiguity** | Builds clean features within an existing pattern. | Explicitly states trade-offs (BFF vs Direct, SSR vs Streaming vs ISR), handles partial failures & rollbacks. | Spots cross-team failure modes before coding (distributed monolith BFF, Speculation Rules analytics skew, schema expand-and-contract). | Gives one-size-fits-all dogma ("always SSR", "always microservices") with zero failure-mode thinking. |
+
+---
+
+### H.5 Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A)
+
+1. **Q:** What is the "Good" threshold for INP? → **A:** **≤ 200 ms** (Needs improvement: 200–500 ms; Poor: > 500 ms).
+2. **Q:** Name the 3 phases of INP. → **A:** **Input delay + Processing duration + Presentation delay.**
+3. **Q:** Which browser API attributes slow INP frames to exact JS scripts in production? → **A:** **Long Animation Frames API (LoAF)**.
+4. **Q:** `scheduler.yield()` vs `setTimeout(fn, 0)`? → **A:** `scheduler.yield()` yields to painting/input *and* prioritizes resuming the continuation ahead of unrelated background tasks.
+5. **Q:** Best default `eagerness` for Speculation Rules? → **A:** **`moderate`** (triggers on hover ~200 ms or pointerdown) — best hit-rate vs wasted load.
+6. **Q:** How do you stop Speculation Rules prerender from skewing analytics? → **A:** Check `document.prerendering` and defer beacons until the **`prerenderingchange`** event.
+7. **Q:** What does HTTP/3 eliminate that HTTP/2 still suffers from? → **A:** **Transport-layer (TCP) head-of-line blocking** (plus adds Connection ID migration across Wi-Fi ↔ 5G).
+8. **Q:** HTTP status code for rejecting unsafe non-idempotent requests in TLS/QUIC 0-RTT? → **A:** **`425 Too Early`**.
+9. **Q:** How does a browser gracefully discover HTTP/3 support? → **A:** Via the **`Alt-Svc: h3=":443"`** response header (with automatic fallback to HTTP/2 over TCP if UDP/443 is blocked).
+10. **Q:** Why are Passkeys (WebAuthn) phishing-resistant? → **A:** Assertions are cryptographically bound to **`origin` and `rpIdHash`** by the browser/authenticator.
+11. **Q:** Three mandatory server-side WebAuthn verification checks? → **A:** Single-use **`challenge`**, exact **`origin`**, **`rpIdHash`**, plus `UP`/`UV` flags (and credential ownership).
+12. **Q:** What API handles federated sign-in without third-party cookies? → **A:** **FedCM** (Federated Credential Management).
+13. **Q:** What does the **`Partitioned`** cookie attribute (CHIPS) do? → **A:** Keys a 3rd-party cookie by `(top-level site, embedded site)` so it works inside one host site without cross-site tracking.
+14. **Q:** Define "data gravity" in one sentence. → **A:** Moving compute to the Edge hurts latency if it makes multiple round-trips to a distant single-region DB.
+15. **Q:** What is the #1 anti-pattern when building a BFF? → **A:** Putting **core business/domain rules** inside the BFF instead of keeping it strictly as auth-session + orchestration + DTO shaping.
+16. **Q:** Primary defense against XSS vs CSRF vs SSRF? → **A:** XSS: escaping + nonce CSP + `HttpOnly`; CSRF: `SameSite` + `Origin` check; SSRF: strict host allowlist + block private/metadata CIDRs.
+17. **Q:** Why can't a React Suspense Streaming SSR response return `404` after streaming begins? → **A:** HTTP `200 OK` headers are already flushed — run critical `notFound()` checks *before* streaming.
+18. **Q:** Biggest hidden risk of React Server Actions? → **A:** They are **public HTTP POST endpoints** — every action must validate input (`zod`), AuthN, *and* AuthZ (`org_id`/ownership) itself.
+19. **Q:** Why is `OFFSET 200000` slow in Postgres pagination? → **A:** Postgres still scans & discards 200,000 rows; use **keyset/cursor pagination** `(created_at, id) < ($1, $2)` for `O(log N)`.
+20. **Q:** Why track p75/p95 instead of mean/average latency? → **A:** Averages hide tail pain (e.g., 90% fast desktop + 10% awful 1.2s mid-tier Android looks "fine" in mean but bleeds mobile conversions).
+
+---
+
+### H.6 Production Code & Config Patterns (2025–2026 Interview Whiteboard Reference)
+
+#### 1. Measuring INP + LoAF Attribution in Production (`web-vitals` v4+)
+```ts
+import { onINP } from 'web-vitals/attribution';
+
+onINP((metric) => {
+  const { interactionTarget, inputDelay, processingDuration, presentationDelay, longestScript } =
+    metric.attribution;
+
+  // Send only meaningful telemetry (avoid flooding with fast < 100ms clicks)
+  if (metric.value > 200) {
+    navigator.sendBeacon(
+      '/api/rum/inp',
+      JSON.stringify({
+        value: Math.round(metric.value),
+        rating: metric.rating, // 'needs-improvement' | 'poor'
+        target: interactionTarget,
+        phases: { inputDelay, processingDuration, presentationDelay },
+        culpritScript: longestScript?.sourceURL,
+        culpritFn: longestScript?.sourceFunctionName,
+        route: location.pathname,
+        deviceMemory: (navigator as any).deviceMemory ?? null,
+      })
+    );
+  }
+});
+```
+
+#### 2. Yielding Long Main-Thread Tasks Safely (`scheduler.yield()` + Fallback)
+```ts
+export async function yieldToMain(): Promise<void> {
+  if ('scheduler' in globalThis && typeof (globalThis as any).scheduler?.yield === 'function') {
+    // Resumes continuation ahead of unrelated background macrotasks
+    await (globalThis as any).scheduler.yield();
+    return;
+  }
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+export async function processLargeListInChunks<T>(items: T[], work: (item: T) => void) {
+  let deadline = performance.now() + 16; // stay inside ~1 frame budget
+  for (const item of items) {
+    work(item);
+    if (performance.now() >= deadline) {
+      await yieldToMain();
+      deadline = performance.now() + 16;
+    }
+  }
+}
+```
+
+#### 3. Safe Speculation Rules Config + Analytics Guard
+```html
+<script type="speculationrules">
+{
+  "prerender": [
+    {
+      "where": {
+        "and": [
+          { "href_matches": "/*" },
+          { "not": { "href_matches": ["/logout", "/checkout/*", "/cart/*", "/api/*"] } },
+          { "not": { "selector_matches": "[rel~=nofollow], [data-no-prerender]" } }
+        ]
+      },
+      "eagerness": "moderate"
+    }
+  ],
+  "prefetch": [
+    {
+      "where": { "href_matches": "/listings/*" },
+      "eagerness": "conservative"
+    }
+  ]
+}
+</script>
+
+<script>
+  function trackPageView() {
+    window.analytics?.track('page_view', {
+      path: location.pathname,
+      prerendered: document.wasDiscarded === false && performance.getEntriesByType('navigation')[0]?.activationStart > 0
+    });
+  }
+  // Never fire impressions while hidden inside a prerender buffer!
+  if (document.prerendering) {
+    document.addEventListener('prerenderingchange', trackPageView, { once: true });
+  } else {
+    trackPageView();
+  }
+</script>
+```
+
+#### 4. HTTP/3 Early Data (`425 Too Early`) Guard at the Origin / Middleware
+```ts
+// Reject non-idempotent requests sent in TLS 1.3 / QUIC 0-RTT early data
+export function guardEarlyData(req: Request): Response | null {
+  const isEarlyData = req.headers.get('early-data') === '1';
+  const safeMethod = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
+
+  if (isEarlyData && !safeMethod) {
+    return new Response(JSON.stringify({ error: 'Retry unsafe request after handshake completes' }), {
+      status: 425, // Too Early — browsers/clients automatically retry over 1-RTT
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+  return null;
+}
+```
+
+#### 5. Passkeys (WebAuthn) Authentication Verification Checklist (Server Pseudocode)
+```ts
+// Minimal security invariants during WebAuthn assertion verification
+async function verifyPasskeyLogin(assertion: AuthenticationResponseJSON, expectedUserId: string) {
+  const storedChallenge = await redis.getdel(`webauthn:chal:${expectedUserId}`);
+  if (!storedChallenge) throw new Error('Challenge missing or expired (replay attempt)');
+
+  const credential = await db.passkeys.findUnique({ where: { credentialId: assertion.id } });
+  if (!credential) throw new Error('Unknown credential');
+
+  const verification = await verifyAuthenticationResponse({
+    response: assertion,
+    expectedChallenge: storedChallenge,
+    expectedOrigin: ['https://app.example.com'], // exact allowlist
+    expectedRPID: 'example.com',                 // prevents cross-domain phishing
+    requireUserVerification: true,               // enforce biometric/PIN for sensitive ops
+    credential: {
+      id: credential.credentialId,
+      publicKey: credential.publicKeyBytes,
+      counter: credential.counter,
+    },
+  });
+
+  if (!verification.verified) throw new Error('Signature verification failed');
+
+  // Persist updated counter (note: synced passkeys may stay at 0; handle accordingly)
+  if (verification.authenticationInfo.newCounter > credential.counter) {
+    await db.passkeys.update({
+      where: { id: credential.id },
+      data: { counter: verification.authenticationInfo.newCounter },
+    });
+  }
+  return issueHttpOnlySessionCookie(credential.userId);
+}
+```
+
+#### 6. CHIPS Partitioned Cookie & Hardened Session Cookie Headers
+```http
+# First-party BFF session cookie (XSS-safe + CSRF-resistant)
+Set-Cookie: sid=<opaque-256bit-random>; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800
+
+# Embedded third-party widget state scoped to the top-level site (CHIPS)
+Set-Cookie: widget_pref=compact; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=2592000
+
+# Strict Nonce-based CSP (mitigates XSS)
+Content-Security-Policy: default-src 'self'; script-src 'nonce-<random>' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none';
+
+# Advertise HTTP/3 QUIC with automatic TCP/HTTP/2 fallback
+Alt-Svc: h3=":443"; ma=86400
+```
+
+#### 7. Next.js Server Action Zero-Trust Template
+```ts
+'use server';
+import { z } from 'zod';
+
+const DeleteInvoiceSchema = z.object({
+  invoiceId: z.string().uuid(),
+});
+
+export async function deleteInvoice(rawInput: unknown) {
+  // 1. Validate input (never trust TypeScript types at runtime!)
+  const parsed = DeleteInvoiceSchema.safeParse(rawInput);
+  if (!parsed.success) return { ok: false, error: 'Invalid input' };
+
+  // 2. Authenticate (AuthN)
+  const session = await getVerifiedSession();
+  if (!session) return { ok: false, error: 'Unauthorized' };
+
+  // 3. Authorize role + tenant ownership (AuthZ — prevents IDOR/BOLA)
+  if (session.role !== 'ADMIN') return { ok: false, error: 'Forbidden' };
+
+  const result = await db.invoice.deleteMany({
+    where: {
+      id: parsed.data.invoiceId,
+      orgId: session.orgId, // NEVER query by id alone!
+    },
+  });
+
+  if (result.count === 0) return { ok: false, error: 'Not found' };
+  return { ok: true };
+}
+```
+
+#### 8. BFF Parallel Fan-Out with Partial Degradation & Timeout Budget
+```ts
+export async function getListingPageDTO(listingId: string, userId: string | null) {
+  const signal = AbortSignal.timeout(1200); // hard SLA budget for the whole screen
+
+  // Fire independent upstream calls in parallel (never await sequentially!)
+  const [listingRes, reviewsRes, recRes] = await Promise.allSettled([
+    fetch(`${INTERNAL_CATALOG}/listings/${listingId}`, { signal }),
+    fetch(`${INTERNAL_REVIEWS}/listings/${listingId}/summary`, { signal }),
+    userId
+      ? fetch(`${INTERNAL_RECS}/users/${userId}/similar?listing=${listingId}`, { signal })
+      : Promise.resolve(null),
+  ]);
+
+  // Critical dependency — fail cleanly if unavailable
+  if (listingRes.status !== 'fulfilled' || !listingRes.value.ok) {
+    throw new Error('Core listing service unavailable');
+  }
+
+  // Non-critical dependencies — degrade gracefully instead of 500-ing the entire page
+  const reviews =
+    reviewsRes.status === 'fulfilled' && reviewsRes.value.ok
+      ? await reviewsRes.value.json()
+      : { average: null, count: 0, degraded: true };
+
+  const recommendations =
+    recRes.status === 'fulfilled' && recRes.value && recRes.value.ok
+      ? await recRes.value.json()
+      : [];
+
+  const listing = await listingRes.value.json();
+  return {
+    id: listing.id,
+    title: listing.title,
+    price: listing.price,
+    reviews,
+    recommendations,
+  };
+}
+```
+
+---
+
+### H.7 Decision Matrix: Picking the Right Architecture Under Interview Time Pressure
+
+| Prompt Scenario | Primary Recommendation | Key Metric / Invariant | Biggest Trap to Call Out |
+| :--- | :--- | :--- | :--- |
+| "News / blog / marketing site with frequent edits" | **SSG + ISR** (`revalidateTag`) + CDN | TTFB < 50 ms, LCP < 1.8 s | Stale CDN cache keys if ignoring `Vary` / preview mode |
+| "Public e-commerce product page with live inventory" | **Streaming SSR / PPR** (cached shell + dynamic price/stock hole) | LCP on shell + fresh stock | Flushing `200 OK` before checking `notFound()` |
+| "Internal B2B SaaS dashboard behind login" | **CSR + TanStack Query** (or BFF + CSR) | INP ≤ 200 ms, cache hit rate | Over-engineering SEO/SSR for auth-gated screens |
+| "Multi-microservice web app with strict security" | **Web BFF** + `HttpOnly` session cookies | Zero JS-readable tokens | Leaking business logic into the BFF |
+| "Global user base hitting single Postgres primary" | Regional SSR near DB + **Edge** only for auth/routing/cache | Single-RTT write path | Data gravity from naive multi-query Edge SSR |
+| "Passwordless consumer login with high conversion" | **Passkeys (WebAuthn)** + Conditional UI | Phishing resistance | Weak SMS OTP fallback undermining WebAuthn |
+| "Fast MPA transitions across catalog → detail" | **Speculation Rules** (`moderate` eagerness) | Activation LCP | Un-gated `document.prerendering` analytics inflation |
+
+---
+
+### H.8 Final 10-Minute Pre-Interview Debugging Playbook (Speak This Out Loud)
+
+When given an open-ended *"The website is slow / broken in production — walk me through debugging it"* prompt, follow this **exact 5-step structure**:
+
+1. **Clarify & Scope the Blast Radius (30 sec):**
+   - *Who* is affected (all users vs mobile/Android vs Safari vs one region)?
+   - *What* metric moved (LCP, INP, CLS, TTFB, 5xx rate, conversion)?
+   - *When* did it start (correlate immediately with latest deploy SHA, CDN config change, or 3rd-party tag update)?
+2. **Isolate the Layer (60 sec):**
+   - **Network/Edge:** Check HTTP status, `cf-cache-status` / `x-vercel-cache`, TTFB, TLS/HTTP/3 fallback.
+   - **Server/DB:** Check trace spans (APM/OpenTelemetry) for N+1 queries, slow index scans, pool exhaustion, or upstream 504s.
+   - **Client/Main Thread:** Check RUM `onINP` + LoAF / Chrome DevTools Performance flamegraph (Input delay vs Processing vs Presentation).
+3. **Mitigate Before Root-Causing (30 sec):**
+   - Roll back the offending release / disable the feature flag / pause the rogue 3rd-party tag immediately to stop user bleed.
+4. **Fix the Root Cause Permanently (60 sec):**
+   - Write a targeted fix + minimal regression test (unit, Playwright trace, or SQL `EXPLAIN ANALYZE`).
+5. **Prevent Recurrence (30 sec):**
+   - Add the right **guardrail** (bundle budget, PR Lighthouse check, RUM p75 alert, DB query timeout, or runbook).
+
+```
+[Alert: p75 INP jumped 160ms → 410ms]
+   │
+   ├─► Step 1: Slice by release SHA + route + device tier
+   ├─► Step 2: Check LoAF attribution (new 3rd-party script? giant React render? layout thrash?)
+   ├─► Step 3: Mitigate (flag off / revert deploy / defer tag)
+   ├─► Step 4: Fix root cause (startTransition / yield / virtualize / remove blocking sync work)
+   └─► Step 5: Verify in CrUX/RUM + add PR bundle/INP budget gate
+```
+
+---
+
+### H.9 Common Production Misconceptions (Instant Credibility Boosters)
+
+- **Misconception 1:** *"Lighthouse 100 means our Core Web Vitals are fine."*
+  → **Reality:** Lighthouse is a **synthetic lab load test** with zero real clicks — it reports **TBT**, *not* **INP**. Real users on mid-tier Android devices tapping filters, menus, and checkout buttons frequently suffer 350+ ms INP even with a 95+ Lighthouse score.
+- **Misconception 2:** *"JWTs are always better than server-side sessions."*
+  → **Reality:** Stateless JWTs **cannot be revoked instantly** without a denylist (which puts you right back on Redis/DB!). For browser web apps with a BFF, **opaque random session IDs in `HttpOnly; Secure; SameSite=Lax` cookies** backed by Redis are simpler, smaller on the wire, and trivially revocable on logout/compromise.
+- **Misconception 3:** *"Adding `async`/`defer` to a third-party script eliminates its INP cost."*
+  → **Reality:** `async`/`defer` only prevents blocking **initial HTML parsing** (helps FCP/LCP). Once that script executes and attaches click listeners or fires heavy main-thread polling, it **still wrecks INP** for the entire session.
+- **Misconception 4:** *"UUID primary keys are a security defense against IDOR."*
+  → **Reality:** UUIDs only stop trivial sequential scraping — the moment a link leaks in logs, referrer headers, or shared URLs, an unauthenticated/unauthorized user accesses it if you skipped `WHERE id = $1 AND org_id = $2`.
+- **Misconception 5:** *"Edge Workers make every dynamic API globally fast."*
+  → **Reality:** Only when data is local, replicated, or cacheable. Compute-to-data beats edge-to-distant-primary every time.

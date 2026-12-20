@@ -1266,3 +1266,448 @@ details[open]::details-content {
   block-size: auto;
 }
 ```
+
+
+---
+
+# Crack the Interview: 2025–2026 Deep Research Expansion
+
+> **How to use this section:** The reference notes above cover syntax and mechanics. This expansion trains you to **crack 2025–2026 Frontend / Staff UI interviews**—with current Baseline support gotchas, verbatim spoken scripts, multi-turn trap chains, leveling rubrics, and rapid-fire night-before flashcards.
+
+---
+
+## 1. 2025–2026 Modern CSS Standards & Browser Support Gotchas
+
+### 1.1 Feature Matrix (Status as of 2025–2026)
+
+| Feature | Key Syntax | Baseline / Engine Status | Production Gotcha Interviewers Test |
+| :--- | :--- | :--- | :--- |
+| **Cascade Layers (`@layer`)** | `@layer reset, tokens, base, components, utilities;` | **Baseline Widely Available** (Chrome 99+, Safari 15.4+, Firefox 97+) | **Unlayered styles ALWAYS beat layered styles** (for normal declarations)! Adding a single unlayered third-party stylesheet silently overrides every `@layer` rule—regardless of specificity. `!important` *inverts* layer order (earlier layers win!). |
+| **`@scope`** | `@scope (.card) to (.slot) { ... }` | **Baseline Newly Available** (late 2025 / early 2026; Chrome 118+, Safari 17.4+, **Firefox 146+**) | Solves "donut scoping" without BEM soup and adds **proximity tie-breaking** (closest scope root wins). **Gotcha:** `@scope` does *not* provide Shadow DOM encapsulation—styles still inherit through the boundary, and `!important` / cascade layers still apply normally. |
+| **CSS Anchor Positioning** | `anchor-name`, `position-anchor`, `position-area`, `position-try-fallbacks: flip-block` | **Baseline Newly Available** (Chrome/Edge, Safari, and **Firefox 147+** completed matrix in late 2025/early 2026) | Replaces Popper.js / Floating UI for tooltips, dropdowns, and popovers. **Gotcha:** The positioned element must be `position: fixed` or `absolute`, and the anchor must be in the **same or ancestor containing block** (and not clipped by `overflow: hidden` unless positioned in Top Layer via `popover`). Always use dashed-ident names (`--trigger-btn`). |
+| **View Transitions API** | `document.startViewTransition()`, `@view-transition { navigation: auto; }`, `view-transition-name` | **Same-document (SPA):** Baseline across modern browsers. **Cross-document (MPA):** Check Firefox fallback—treat as progressive enhancement. | Snapshots old & new states as rasterized images in a Top Layer `::view-transition` pseudo-tree. **Gotcha:** Two *visible* elements cannot share the same `view-transition-name` simultaneously—or the entire transition aborts! Also wrap dynamic DOM updates safely: `if (!document.startViewTransition) return update();`. |
+| **Scroll-Driven Animations** | `animation-timeline: scroll() \| view()`, `animation-range: entry 0% cover 40%` | **Baseline** across Chrome, Edge, Safari, and Firefox. | Runs on the **compositor thread** (zero JS scroll listeners, buttery 60fps). **Gotcha:** Order matters—declare `animation-timeline` **after** the `animation` shorthand, or the shorthand resets `animation-timeline` back to `auto`! Always guard with `@media (prefers-reduced-motion: no-preference)`. |
+| **`oklch()` & `light-dark()`** | `oklch(62% 0.21 255)`, `color-scheme: light dark`, `light-dark(#fff, #111)` | Both **Baseline Widely Available** (`oklch`: Chrome 111+/FF 113+/Safari 15.4+; `light-dark`: Chrome 123+/FF 120+/Safari 17.5+) | `oklch()` is perceptually uniform (equal `L` = equal perceived brightness across hues!). **Gotcha:** `light-dark()` **does nothing** (stays light) unless `color-scheme: light dark` is set on `:root` or the element/ancestor! You can override a single subtree (e.g., dark sidebar) simply by setting `color-scheme: dark` on it. |
+| **`field-sizing: content`** | `field-sizing: content; min-block-size: 3lh; max-block-size: 14lh;` | Widely supported in Chromium & modern updates; progressive enhancement for older engines. | Auto-grows `<textarea>`, `<input>`, and `<select>` natively with zero JS height measurements. **Gotcha:** Always cap with `max-block-size` (or `max-inline-size`) so pasting a 5,000-line log doesn't blow out the entire viewport. |
+| **`interpolate-size`** | `:root { interpolate-size: allow-keywords; }` | Chromium-first, expanding across modern engines. Progressive enhancement only. | Enables smooth CSS transitions to/from `height: auto`, `min-content`, `fit-content`. **Gotcha:** It is *inherited* and **opt-in**—never breaks legacy layouts if unsupported (falls back to instant open/close), and pair with `transition-behavior: allow-discrete` / `@starting-style` for `<dialog>` and `popover` entry/exit animations. |
+| **CSS Subgrid** | `grid-template-rows: subgrid; grid-template-columns: subgrid;` | **Baseline Widely Available** (Chrome 117+, Firefox 71+, Safari 16+) | Lets grandchildren align directly to the **parent grid's tracks** (solves ragged card titles/prices/CTAs in horizontal card rows). **Gotcha:** Subgrid only adopts tracks along the axis you declare, and if the parent has fewer tracks than the child spans, explicit item placement gets clamped. |
+| **Container Size & Style Queries** | `@container (inline-size > 480px)`, `@container style(--variant: compact)` | **Size queries:** Baseline Widely Available. **Style queries:** Chromium/Safari; Firefox landed later (151+). | Size queries require `container-type: inline-size` on the ancestor. **Style queries do NOT** require `container-type`—every element is already a style container for custom properties! **Gotcha:** `container-type: size` (2D) collapses an auto-height container to `0px`! Almost always use `inline-size`. |
+
+### 1.2 Production-Ready Modern CSS Pattern Bundle
+
+```css
+/* 1. Predictable architecture with @layer (declare order ONCE at top of entry CSS) */
+@layer reset, tokens, base, components, utilities;
+
+@layer tokens {
+  :root {
+    color-scheme: light dark;
+    --brand: oklch(58% 0.22 260);
+    --surface: light-dark(oklch(99% 0 0), oklch(18% 0.015 260));
+    --text: light-dark(oklch(20% 0.01 260), oklch(94% 0.01 260));
+    --space-card: clamp(1rem, 2.5vw, 1.75rem);
+  }
+  /* Instant subtree theme override — zero duplicate variables! */
+  [data-theme="dark"] { color-scheme: dark; }
+  [data-theme="light"] { color-scheme: light; }
+}
+
+/* 2. Donut scoping — styles .card chrome WITHOUT leaking into nested widgets */
+@layer components {
+  @scope (.card) to (.card-embed) {
+    :scope {
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: span 3;
+      background: var(--surface);
+      padding: var(--space-card);
+    }
+    h3 { margin-block: 0; }
+  }
+}
+
+/* 3. Anchor-positioned popover with auto viewport flip (zero Popper.js) */
+.menu-trigger { anchor-name: --menu-btn; }
+.menu-popover {
+  position-anchor: --menu-btn;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  margin-block-start: 0.5rem;
+}
+
+/* 4. Compositor-only scroll progress bar (animation-timeline AFTER shorthand!) */
+@media (prefers-reduced-motion: no-preference) {
+  .reading-progress {
+    position: fixed;
+    inset-block-start: 0;
+    inset-inline: 0;
+    block-size: 3px;
+    background: var(--brand);
+    transform-origin: inline-start;
+    animation: grow-x linear both;
+    animation-timeline: scroll(root block); /* MUST come after `animation`! */
+  }
+}
+@keyframes grow-x {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* 5. Native entry/exit animation for Top Layer <dialog> / [popover] */
+@starting-style {
+  dialog[open], [popover]:popover-open {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+dialog, [popover] {
+  transition:
+    opacity 200ms ease,
+    transform 200ms ease,
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
+}
+```
+
+---
+
+## 2. 10 Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+### Q1: Explain the CSS Cascade in 2025–2026 (including `@layer`, `@scope`, and specificity).
+
+- **60-Second Answer (Memorize This):**
+  > "When two CSS declarations target the same element and property, the browser resolves them in strict priority order: (1) **Origin & Importance** (inline `!important` → user-agent `!important` → user `!important` → author `!important` → author normal → user normal → UA normal), (2) **Cascade Layers (`@layer`)** where later layers beat earlier layers—and *unlayered* normal styles beat ALL layered styles, (3) **Inline styles**, (4) **Specificity** `(ID, Class/Attr/Pseudo-class, Element/Pseudo-element)`, (5) **`@scope` proximity** (closer scope root wins), and finally (6) **Source order** (last rule wins)."
+
+- **3-Minute Deep-Dive:**
+  > "Two things trip up even senior engineers in live debugging interviews:
+  > 1. **`!important` inverts `@layer` order:** For *normal* declarations, `@layer reset, base, utilities;` means `utilities` wins. For `!important` declarations, the order **flips**—`reset` beats `base` beats `utilities`, and *layered* `!important` actually beats *unlayered* `!important`! That's intentional so design-system reset invariants (like `[hidden] { display: none !important }`) can never be accidentally broken by feature CSS.
+  > 2. **`@layer` beats specificity:** A simple `p { color: red }` in `@layer utilities` overrides `#header .nav > ul > li > a { color: blue }` in `@layer components`! That single property killed 90% of CSS specificity wars and is how Tailwind v4 structures its cascade cleanly.
+  > 3. **Where `@scope` fits:** `@scope` evaluates **after** specificity but **before** source order (using DOM hop count from the scoping root). And its donut syntax (`@scope (.article) to (.embedded-ad)`) prevents outer typography rules from bleeding into nested widgets—giving BEM-like isolation without inventing awkward class names."
+
+### Q2: How does CSS Anchor Positioning replace JavaScript libraries like Popper.js or Floating UI?
+
+- **60-Second Answer:**
+  > "CSS Anchor Positioning lets an element (tooltip, dropdown, popover) attach declaratively to any target element in CSS without JavaScript `getBoundingClientRect()` loops or scroll/resize listeners. You name the trigger with `anchor-name: --trigger`, reference it on the overlay with `position-anchor: --trigger`, place it on a 3×3 implicit grid using `position-area` (like `block-end center`), and handle viewport collisions automatically with `position-try-fallbacks: flip-block, flip-inline`."
+
+- **3-Minute Deep-Dive:**
+  > "Why is this a massive performance and architecture win?
+  > 1. **Zero layout thrashing:** JS floating libraries run on scroll/resize, forcing synchronous layout reads (`getBoundingClientRect`) and writes (`style.transform`), causing jitter on mobile momentum scroll. Native Anchor Positioning runs inside the browser's layout engine at 60/120fps.
+  > 2. **Logical positioning + auto-flip:** `position-area: block-end span-inline-end` respects RTL writing modes automatically. With `position-try-fallbacks`, when a dropdown nears the bottom of the viewport, the browser tries each candidate position and renders the first one that fits—and `position-visibility: anchors-visible` auto-hides tooltips when the trigger scrolls off-screen!
+  > 3. **Gotcha:** Use **`anchor-size(inline)`** when matching a dropdown's width to its trigger (`min-inline-size: anchor-size(inline)`). And remember the anchor must be accessible in the containing block chain (or paired with Top Layer `popover` so `overflow: hidden` parents don't clip the menu)."
+
+### Q3: How does the View Transitions API work under the hood, and what breaks it?
+
+- **60-Second Answer:**
+  > "The View Transitions API smoothly morphs between two DOM states (same-document SPA or cross-document MPA). When you call `document.startViewTransition(() => updateDOM())`, the browser captures a screenshot snapshot of the **old** state, runs your DOM update synchronously, captures a snapshot of the **new** state, and cross-fades/morphs matching elements that share a unique `view-transition-name` inside a Top Layer `::view-transition` pseudo-element tree."
+
+- **3-Minute Deep-Dive:**
+  > "Four real-world gotchas prove you've shipped this in production:
+  > 1. **Unique `view-transition-name` invariant:** At snapshot time, **no two rendered elements** can share the same `view-transition-name`—if two cards both have `view-transition-name: hero`, the transition silently aborts and jumps immediately. Apply it dynamically on click (or derive `card-${id}`).
+  > 2. **Async/React 19 integration:** Your callback must finish the DOM mutation before the returned Promise resolves (in React, use `flushSync` or React's `<ViewTransition>` integration).
+  > 3. **Aspect ratio distortion:** Default transitions morph `width`/`height` smoothly, which can stretch text/images unless you set `object-fit` or customize `::view-transition-old(*)` / `::view-transition-new(*)`.
+  > 4. **Interruptibility & Reduced Motion:** Calling a new transition skips the in-flight one cleanly. Always wrap transitions with `@media (prefers-reduced-motion: reduce)` to suppress movement or downgrade to instant cross-fade."
+
+### Q4: How do Scroll-Driven Animations differ from `IntersectionObserver` + `scroll` listeners?
+
+- **60-Second Answer:**
+  > "Traditional JS scroll effects listen to `scroll` events on the **main thread**—if JS is busy hydrating or rendering, animations stutter and drop frames. Scroll-Driven Animations bind standard CSS `@keyframes` directly to a scroll container's progress (`animation-timeline: scroll()`) or an element's viewport visibility (`animation-timeline: view()`). Because they run off the main thread on the **compositor thread** (when animating `transform`/`opacity`), they stay 60–120fps even under heavy JS load."
+
+- **3-Minute Deep-Dive:**
+  > "Key mental model shifts for interviews:
+  > - **`scroll()` vs `view()`:** `scroll(root block)` tracks *total scroll offset* (0% top → 100% bottom)—ideal for reading progress bars or sticky header shrink. `view(block)` tracks a specific element's *intersection* through the scrollport—ideal for parallax images and card reveal animations (`animation-range: entry 0% cover 40%`).
+  > - **Critical syntax trap:** Always write `animation-timeline` and `animation-range` **after** the `animation` shorthand property! If placed before, `animation:` resets `animation-timeline` back to `auto` (time-based).
+  > - **When JS / `IntersectionObserver` is still better:** Triggering one-shot data fetching, analytics impression logging, or animating *stateful DOM class additions* that shouldn't reverse when scrolling back up."
+
+### Q5: What is the difference between `oklch()` and `hex`/`rgb`/`hsl`? How do you build a modern theming system with `light-dark()`?
+
+- **60-Second Answer:**
+  > "`hsl()` was designed for math, not human eyes: pure yellow (`hsl(60 100% 50%)`) looks blindingly bright while pure blue (`hsl(240 100% 50%)`) looks dark—making accessible contrast unpredictable. `oklch(L C H)` is **perceptually uniform**: changing the Hue (`H`) while keeping Lightness (`L`) constant preserves perceived brightness and contrast across your whole palette, and it unlocks wide-gamut Display-P3 colors. Pairing it with `color-scheme: light dark` and `light-dark(lightVal, darkVal)` lets you define semantic theme tokens in a single CSS rule without duplicating `@media (prefers-color-scheme: dark)` blocks."
+
+- **3-Minute Deep-Dive:**
+  > "Three practical design-system wins:
+  > 1. **Instant component-level theme flips:** Because `light-dark()` reads the element's *computed `color-scheme`*, slapping `color-scheme: dark` on a single sidebar or hero card automatically switches every nested `light-dark()` surface, border, and text token inside it to dark mode—no duplicate `.dark .card` selectors!
+  > 2. **Relative Color Syntax (RCS):** You can derive hover/active shades cleanly from a single token: `--brand-hover: oklch(from var(--brand) calc(l - 0.08) c h)`. Zero hardcoded hex shades.
+  > 3. **Gotcha:** Forgetting `color-scheme: light dark` on `:root` makes `light-dark()` always return the **first (light)** argument, even when the OS is in dark mode! Also remember out-of-gamut P3 colors are automatically gamut-mapped on sRGB screens."
+
+### Q6: Compare Flexbox, CSS Grid, and Subgrid—how do you decide between them?
+
+- **60-Second Answer:**
+  > "Think **1D vs 2D vs Cross-Level alignment**. Use **Flexbox** for 1D flow where content size drives layout—navbars, button groups, wrapping tags, centered single-axis stacks. Use **CSS Grid** for 2D layout where you define rows and columns up front—page shells, dashboards, responsive card grids (`repeat(auto-fit, minmax(280px, 1fr))`). Use **Subgrid** (`grid-template-rows: subgrid`) when sibling cards need their *nested children* (image, title, price, CTA button) to align across columns on exact horizontal baselines."
+
+- **3-Minute Deep-Dive:**
+  > "Interviewers love the **card alignment problem** and the **`min-width: 0` overflow bug**:
+  > - **Card baseline alignment with Subgrid:** Give each `.card` `grid-row: span 4; display: grid; grid-template-rows: subgrid;`. Even if Card 1 has a 1-line title and Card 2 has a 4-line title, all CTA buttons lock onto the exact same bottom row!
+  > - **`min-width: 0` / `min-height: 0` gotcha:** Both Flex and Grid items default to `min-width: auto` (cannot shrink smaller than their intrinsic content width). A single long URL or code block inside a flex child will push the sidebar off-screen unless you set `min-width: 0` (or `overflow: clip`).
+  > - **`auto-fit` vs `auto-fill`:** `auto-fit` collapses empty phantom tracks so items expand to fill the row; `auto-fill` keeps empty tracks reserved so items stay at their minimum track size."
+
+### Q7: Explain Container Queries (Size vs Style) and why `container-type: size` breaks layouts.
+
+- **60-Second Answer:**
+  > "Media queries inspect the **viewport**, which fails for reusable components dropped into both a narrow 300px sidebar and a wide 900px main column. Container **Size Queries** (`@container (inline-size > 480px)`) let a component adapt to its **parent container's width**, requiring `container-type: inline-size` on the parent. Container **Style Queries** (`@container style(--density: compact)`) query an ancestor's **computed custom property**—no `container-type` needed—allowing clean variant theming down the tree."
+
+- **3-Minute Deep-Dive:**
+  > "Watch out for the two classic traps:
+  > 1. **`container-type: size` collapses height to 0!** Size containment tells the browser 'this container's size cannot depend on its children.' Without an explicit `height`, the parent collapses to `0px`! Always use `container-type: inline-size` unless you explicitly fix both dimensions.
+  > 2. **A container cannot query itself:** `@container` always evaluates the *nearest matching ancestor* container. That's why a component meant to be responsive usually wraps its internal layout in an outer container element.
+  > 3. **Browser note (2025–2026):** Size queries are Baseline Widely Available. Style queries (`style(--prop: val)`) have solid Chromium/Safari support and landed later in Firefox—so use them for progressive enhancement or check target browser matrix before relying on them for critical layout."
+
+### Q8: How do CSS `overflow: clip`, `content-visibility: auto`, and compositor-only animations improve CWV (CLS, INP, LCP)?
+
+- **60-Second Answer:**
+  > "CSS directly governs rendering performance across three pipelines: **Layout → Paint → Composite**. Animating `top`/`left`/`width`/`height` triggers **Layout** (expensive reflow of siblings). Animating `background`/`box-shadow` triggers **Paint**. Animating `transform`, `opacity`, and `clip-path` runs solely on the **GPU compositor thread** at 60fps. For long pages, `content-visibility: auto` + `contain-intrinsic-size` skips layout/paint for off-screen sections, slashing initial rendering cost and improving INP. And `overflow: clip` clips visually *without* creating a scroll container, keeping `position: sticky` working!"
+
+- **3-Minute Deep-Dive:**
+  > "Three high-signal details interviewers probe:
+  > - **`position: sticky` killer bug:** `overflow: hidden` secretly creates a scroll container that **breaks** descendant `position: sticky` elements! Switching to `overflow: clip` clips overflow *without* breaking sticky positioning (and can even adjust clip margin with `overflow-clip-margin`).
+  > - **`content-visibility: auto` + CLS:** Always pair `content-visibility: auto` with `contain-intrinsic-size: auto 500px;`! Without an intrinsic size placeholder, off-screen sections have height `0`, causing the scrollbar thumb to jump wildly (and CLS/UX issues) as you scroll down.
+  > - **`will-change` restraint:** Don't spam `will-change: transform` globally—every promoted layer consumes GPU VRAM and can crash low-end mobile tabs. Apply it sparingly just before an animation and remove it afterward."
+
+### Q9: How do you animate `<details>`, accordions, and `height: auto` natively in 2025–2026?
+
+- **60-Second Answer:**
+  > "Historically CSS couldn't interpolate between `height: 0` and `height: auto`, forcing ugly `max-height: 9999px` hacks (broken easing!) or JS `scrollHeight` measurements. Now we have two clean native tools: **`interpolate-size: allow-keywords`** (opted in on `:root` or the element) allows smooth transitions directly between `0` and `auto`/`fit-content`. For `<dialog>`, `popover`, and `display: none` toggles, combine **`@starting-style`** with **`transition-behavior: allow-discrete`** so elements animate smoothly on both entry *and* exit."
+
+- **3-Minute Deep-Dive:**
+  > "Pair this with `field-sizing: content` for forms and explain graceful degradation:
+  > - **Accordions:** With `details::details-content` + `interpolate-size: allow-keywords` + `transition: block-size 220ms ease, content-visibility 220ms allow-discrete`, native `<details name="faq">` opens and closes smoothly with zero JS. In browsers that don't support `interpolate-size` yet, it cleanly degrades to an instant open/close—no broken layout!
+  > - **Auto-growing textareas:** `textarea { field-sizing: content; min-block-size: 3lh; max-block-size: 14lh; }` eliminates React `useLayoutEffect` resize observers completely.
+  > - **`lh` unit:** Using `3lh` (3 line-heights) scales naturally with typography and accessibility font-size zoom."
+
+### Q10: How do you architect CSS for a large multi-team web app (Tailwind vs CSS Modules vs `@layer` + Tokens)?
+
+- **60-Second Answer:**
+  > "Architecture is about **bounding blast radius**, **predictable specificity**, and **zero runtime overhead**. In modern production apps I prefer zero-runtime CSS (CSS Modules, Tailwind v4, or Vanilla Extract) layered with `@layer reset, tokens, base, components, utilities;`. Design tokens live as semantic CSS custom properties (`--surface-default`, `--text-muted`, `--brand-primary`) powered by `oklch()` and `light-dark()`. Runtime CSS-in-JS libraries (Emotion/styled-components) are generally avoided on new high-INP / RSC apps because they serialize styles on the main thread and conflict with React Server Components."
+
+- **3-Minute Deep-Dive:**
+  > "Trade-off matrix a Staff engineer lays out calmly:
+  > - **Tailwind v4:** Uses native `@layer` + CSS-first `@theme` tokens, tiny purged production bundle (~10–20KB gzipped), fast iteration—requires strict component abstraction so JSX doesn't bloat.
+  > - **CSS Modules:** File-scoped hashes, native browser features (`@scope`, `@container`, Anchor Positioning), zero lock-in, works effortlessly with RSC—slightly more boilerplate for shared utility rhythm.
+  > - **Runtime CSS-in-JS:** Great DX for dynamic props years ago, *poor* fit for React Server Components and INP-sensitive apps due to style injection cost on every render/hydration.
+  > - **Governance:** Whichever stack you pick, enforce **semantic tokens** (never raw hex values in components), **logical properties** (`margin-inline-start` for free RTL), and **Visual Regression Testing** (Playwright screenshots / Chromatic) in CI."
+
+---
+
+## 3. 6 Interviewer Follow-Up Trap Chains
+
+### Trap Chain 1: `z-index` Wars & Stacking Contexts
+- **Initial Q:** "I set `z-index: 99999` on my modal/tooltip, and it still renders *behind* the navbar. Why?"
+  - *Trap Follow-Up 1:* "Okay, I checked—neither parent has `overflow: hidden`. What else could trap it?"
+    - *Trap:* Candidates only remember `position: relative + z-index`. They forget modern CSS creates stacking contexts implicitly!
+  - *Trap Follow-Up 2:* "Wait, does `opacity: 0.99` or `transform: translateZ(0)` on an ancestor really trap a `z-index: 99999` child?"
+  - **Winning Answer:** "Yes! A new **stacking context** is created by `position` + `z-index` (non-auto), *and* by `opacity < 1`, `transform` (not `none`), `filter`, `backdrop-filter`, `clip-path`, `mix-blend-mode`, `contain: layout|paint`, `will-change`, and `isolation: isolate`! Inside a parent stacking context of `z-index: 1`, a child with `z-index: 99999` is strictly painted *below* a sibling header with `z-index: 2`. Root fixes: (1) use Top Layer primitives (`<dialog>.showModal()` or `popover`) which escape ALL stacking contexts, or (2) isolate local components with `isolation: isolate` so internal `z-index: 1` never leaks."
+
+### Trap Chain 2: `@layer` Specificity Surprise
+- **Initial Q:** "I refactored our button styles into `@layer components { #submit-btn { color: green; } }`. Why did a plain `button { color: red; }` override it?"
+  - *Trap Follow-Up 1:* "Isn't an ID selector `(1,0,0)` always stronger than a type selector `(0,0,1)`?"
+    - *Trap:* Not across layer boundaries!
+  - *Trap Follow-Up 2:* "Wait—what if I add `!important` to `#submit-btn` inside `@layer components`?"
+  - **Winning Answer:** "**Unlayered normal styles ALWAYS beat layered normal styles**, regardless of specificity—so an unlayered `button { color: red; }` crushes `#submit-btn` inside `@layer components`. That's why when adopting `@layer`, legacy unlayered CSS or third-party stylesheets must be imported into a layer (`@import 'lib.css' layer(vendor);`). And for `!important`, layer priority **inverts**: earlier layers win, and *layered* `!important` beats *unlayered* `!important`."
+
+### Trap Chain 3: `overflow: hidden` Killing `position: sticky`
+- **Initial Q:** "I put `position: sticky; top: 0;` on my table header / filter bar, and it stopped sticking. Nothing in DevTools says invalid. Why?"
+  - *Trap Follow-Up 1:* "I checked its parent and it has `overflow: hidden` to clip rounded corners. If I remove `overflow: hidden`, the image bleeds out of the border-radius!"
+  - *Trap Follow-Up 2:* "What if it still doesn't stick after fixing overflow?"
+  - **Winning Answer:** "Any ancestor with `overflow: hidden`, `auto`, or `scroll` becomes the sticky element's scrolling container—if that container doesn't scroll itself, sticky never triggers. Replace `overflow: hidden` with **`overflow: clip`**, which clips rounded corners cleanly *without* establishing a scroll container. Second check: a sticky element can never stick past the height of its **own direct parent box** (e.g., if the flex/grid parent didn't stretch or is the same height as the sticky child, add `align-self: flex-start` or give the parent full track height)."
+
+### Trap Chain 4: `100vh` Mobile Viewport Bug & Logical Units
+- **Initial Q:** "My full-screen hero uses `height: 100vh`, and on iOS Safari the bottom CTA button gets cut off under the browser address bar. Fix?"
+  - *Trap Follow-Up 1:* "Why not use `100dvh` everywhere?"
+    - *Trap:* `dvh` resizes continuously as the URL bar collapses/expands on scroll, causing layout jank/reflow on *scroll*!
+  - *Trap Follow-Up 2:* "Then when do you use `svh` vs `dvh` vs `lvh`?"
+  - **Winning Answer:** "**`svh` (small viewport height)** assumes browser chrome is *expanded*—best for hero sections and modals where you never want content clipped and never want jarring resize jumps during scroll. **`lvh` (large viewport height)** assumes chrome is collapsed. **`dvh` (dynamic viewport height)** tracks the live bar height—ideal for *app shells / chat composers* pinned to the screen edges where matching exact visible space matters. Always pair with `100vh` fallback right above (`min-height: 100vh; min-height: 100svh;`)."
+
+### Trap Chain 5: `container-type: size` Collapse & Style Query Gotcha
+- **Initial Q:** "I added `container-type: size` to my card wrapper so I could write `@container` queries, and the entire card vanished (height became 0px). Why?"
+  - *Trap Follow-Up 1:* "If I change it to `container-type: inline-size`, can I still query height with `@container (block-size > 300px)`?"
+    - *Trap:* No! `inline-size` only enables width/inline-axis queries.
+  - *Trap Follow-Up 2:* "What about `@container style(--theme: compact)`? Do I need `container-type: style`?"
+  - **Winning Answer:** "`container-type: size` applies 2D size containment, telling layout 'ignore children when computing width AND height'—so an auto-height box collapses to `0px`. Use **`container-type: inline-size`** 99% of the time (only inline width is contained; height still grows with content). For height queries you genuinely need an explicit height or `aspect-ratio` with `size`. And for **style queries**, no `container-type` declaration exists or is required—every element is already a style container for inherited CSS custom properties."
+
+### Trap Chain 6: `box-sizing`, `flex: 1`, and Horizontal Overflow
+- **Initial Q:** "In a 2-column Flex layout (fixed 260px sidebar + `flex: 1` main content), a long URL or wide table in main content pushes the whole page horizontally past `100vw`. Why?"
+  - *Trap Follow-Up 1:* "I set `width: 100%` and `overflow-x: auto` on the table wrapper inside `main`, and it *still* blew out the layout!"
+  - *Trap Follow-Up 2:* "Why didn't `flex: 1` stop it from growing wider than the remaining space?"
+  - **Winning Answer:** "Flex and Grid items default to **`min-width: auto`** (and `min-height: auto`), meaning the browser refuses to shrink the flex item below its content's `min-content` width—so `main` expands past the viewport and the inner `overflow-x: auto` wrapper never gets constrained! Fix: add **`min-width: 0`** on the flex/grid child itself (for Grid tracks, `minmax(0, 1fr)` is much safer than bare `1fr` for the exact same reason)."
+
+---
+
+## 4. Leveling / Bar-Raiser Rubric (Mid vs Senior vs Staff)
+
+| Dimension | Mid-Level (L4) | Senior (L5) | Staff / Principal (L6) |
+| :--- | :--- | :--- | :--- |
+| **Cascade & Architecture** | Understands specificity, Box Model, BEM/CSS Modules/Tailwind basics. | Commands `@layer` (including `!important` inversion & unlayered trap), `@scope` proximity, and semantic `oklch()`/`light-dark()` tokens. | Designs **multi-brand, multi-theme token pipelines**, migrates legacy CSS-in-JS/unlayered monoliths safely via `@layer` boundaries, enforces bundle budgets. |
+| **Layout Systems** | Builds Flexbox & Grid layouts cleanly; knows responsive media queries. | Uses **Subgrid**, **Container Size/Style Queries**, **Logical Properties** (RTL), `svh`/`dvh`, `clamp()` fluid type, and diagnoses `min-width: 0` & `overflow: clip`. | Ships resilient **zero-JS layout primitives** (Anchor Positioning + Popover, native accordions, `field-sizing`) with clean progressive-enhancement fallbacks. |
+| **Motion & Rendering Perf** | Uses CSS transitions/animations; knows `transform`/`opacity` are smoother. | Debugs **Layout/Paint/Composite** in DevTools Performance, ships **Scroll-Driven Animations** & **View Transitions**, respects `prefers-reduced-motion`. | Ties CSS architecture to **CrUX field data** (`content-visibility: auto`, critical CSS extraction, zero-runtime RSC compatibility, GPU layer memory budgets). |
+| **Accessibility & i18n** | Sets readable font sizes, contrast ratios, and `:focus-visible`. | Uses `forced-colors` safety, `color-scheme`, WCAG 2.2 focus/target sizing (`24px` floor, `scroll-padding-top`), and logical properties for RTL parity. | Standardizes accessible motion/focus/contrast **design-token invariants** enforced automatically across teams via CI visual regression tests. |
+
+### Exact Strong Hire vs Reject Signals
+- **Strong Hire Signals:**
+  - Explains **why** CSS features exist in terms of the browser pipeline (Layout vs Paint vs Composite, main thread vs compositor thread).
+  - Spots subtle traps instantly: *unlayered beats `@layer`*, *`container-type: size` collapses height*, *`animation-timeline` after `animation` shorthand*, *`min-width: 0` on flex/grid children*, *`overflow: clip` preserves sticky*.
+  - Uses **logical properties** (`inline-size`, `margin-block`, `inset-inline-start`) naturally—signals real global/RTL production experience.
+  - Treats progressive enhancement pragmatically (ships `interpolate-size`, `field-sizing`, `closedby` safely without heavy polyfills).
+- **Instant Reject / Down-Level Signals:**
+  - "Solves" every stacking bug by cranking `z-index: 999999`.
+  - Cannot explain `opacity: 0.9` / `transform` creating a stacking context.
+  - Uses `100vh` blindly or animates `top`/`left`/`height` directly without mentioning reflow/compositor cost.
+  - Recommends removing focus outlines (`outline: none`) with no `:focus-visible` replacement.
+
+---
+
+## 5. Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A Pairs)
+
+1. **Q:** Between `@layer utilities { p { color: red } }` and unlayered `#x p { color: blue }`, which wins?
+   **A:** Unlayered **always** wins for normal declarations—even `p { color: blue }` unlayered beats `#x p` inside a layer.
+2. **Q:** How does `!important` affect `@layer` ordering?
+   **A:** It **inverts** it: earlier layers win over later layers, and layered `!important` beats unlayered `!important`.
+3. **Q:** What is "donut scoping" in `@scope`?
+   **A:** `@scope (.card) to (.embed) { ... }` styles inside `.card` while **stopping** at `.embed` boundaries so nested widgets aren't polluted.
+4. **Q:** What is the core CSS Anchor Positioning gotcha regarding `overflow: hidden`?
+   **A:** Non-Top-Layer positioned elements can still be clipped by `overflow: hidden` ancestors—pair with Top Layer `popover`!
+5. **Q:** In Scroll-Driven Animations, why must `animation-timeline` come *after* the `animation` shorthand?
+   **A:** Because the `animation` shorthand resets `animation-timeline` back to `auto` (time-based).
+6. **Q:** What single rule makes `light-dark(#fff, #111)` actually respond to dark mode?
+   **A:** Declaring `color-scheme: light dark;` on `:root` (or the ancestor). Without it, `light-dark()` always returns the first (light) value.
+7. **Q:** Why is `oklch()` better than `hsl()` for generating accessible UI color scales?
+   **A:** `oklch()` is perceptually uniform—keeping `L` constant yields consistent perceived brightness and contrast across all hues.
+8. **Q:** What breaks if two visible DOM elements share the same `view-transition-name`?
+   **A:** The entire View Transition silently aborts and updates instantly without animating.
+9. **Q:** Why does `container-type: size` collapse a card to `0px` height?
+   **A:** 2D size containment ignores child content for both axes. Use `container-type: inline-size` for normal responsive cards.
+10. **Q:** Do Container Style Queries (`@container style(--x: 1)`) require `container-type`?
+    **A:** No—every element is already a style container for inherited custom properties.
+11. **Q:** What fixes `position: sticky` when an ancestor needs rounded-corner clipping?
+    **A:** Replace `overflow: hidden` with `overflow: clip` (clips visually without creating a scroll container).
+12. **Q:** Why does a Grid track written as `1fr` sometimes overflow horizontally while `minmax(0, 1fr)` doesn't?
+    **A:** `1fr` is shorthand for `minmax(auto, 1fr)`—`auto` refuses to shrink below intrinsic `min-content` width.
+13. **Q:** What is the difference between `grid` `auto-fit` and `auto-fill`?
+    **A:** `auto-fit` collapses empty tracks so items expand; `auto-fill` preserves empty tracks so items keep their minimum track size.
+14. **Q:** Which single CSS declaration fixes the `height: 0 → height: auto` animation limitation?
+    **A:** `interpolate-size: allow-keywords;` (opt-in, inherited—great on `:root` as progressive enhancement).
+15. **Q:** What two CSS features combine to animate a `display: none` element (or `<dialog>`) smoothly on *entry*?
+    **A:** `@starting-style` (defines initial frame before first render) + `transition-behavior: allow-discrete` (allows `display`/`overlay` to flip at end of exit).
+16. **Q:** What caps an auto-growing `field-sizing: content` `<textarea>` from taking over the screen?
+    **A:** Setting `min-block-size` and `max-block-size` (ideally in `lh` units, e.g., `3lh` to `14lh`).
+17. **Q:** When should you use `100svh` instead of `100dvh` on mobile?
+    **A:** For hero sections and modals where you want zero resize jank when the mobile address bar collapses on scroll.
+18. **Q:** What must always accompany `content-visibility: auto` to prevent scrollbar jumping?
+    **A:** `contain-intrinsic-size: auto <estimated-height>;` (e.g., `auto 500px`).
+19. **Q:** Name 3 CSS properties (other than `position` + `z-index`) that create a new stacking context.
+    **A:** `opacity < 1`, `transform` (not `none`), `filter`, `backdrop-filter`, `clip-path`, `isolation: isolate`, `contain: layout|paint`.
+20. **Q:** Which properties stay strictly on the GPU compositor thread during CSS animations?
+    **A:** `transform`, `opacity` (and usually `clip-path` / `filter` depending on engine)—avoid animating `top`, `left`, `width`, `height`, `margin`.
+
+
+---
+
+## 6. Live-Coding / Whiteboard Debug Clinic (5 Real Broken Snippets → Fixed)
+
+### 6.1 Broken Sticky Header Inside Rounded Container
+```css
+/* ❌ BAD: overflow: hidden creates a scroll container and silently kills sticky! */
+.table-card {
+  border-radius: 12px;
+  overflow: hidden;
+}
+.table-card thead th {
+  position: sticky;
+  top: 0;
+}
+
+/* ✅ GOOD: overflow: clip preserves rounded corners AND sticky positioning */
+.table-card {
+  border-radius: 12px;
+  overflow: clip;
+}
+.table-card thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+```
+**What to say aloud:** "`overflow: hidden` establishes a scroll container that traps `position: sticky`. Switching to `overflow: clip` clips visually without creating a scroll container, and `inset-block-start: 0` keeps logical RTL symmetry."
+
+### 6.2 Broken Flex/Grid Horizontal Blowout
+```css
+/* ❌ BAD: 1fr = minmax(auto, 1fr) and flex child defaults to min-width: auto */
+.layout { display: flex; }
+.sidebar { width: 260px; flex-shrink: 0; }
+.content { flex: 1; } /* expands past viewport if a long URL or table is inside! */
+
+/* ✅ GOOD: constrain the item so inner overflow-x: auto actually scrolls */
+.layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); }
+.content { min-inline-size: 0; }
+.table-wrap { overflow-x: auto; }
+```
+**What to say aloud:** "Both flex items and bare `1fr` grid tracks refuse to shrink below intrinsic `min-content` width. Adding `min-inline-size: 0` (or `minmax(0, 1fr)`) forces the track to respect the viewport so inner scroll containers trigger."
+
+### 6.3 Broken `@layer` Migration (Third-Party CSS Winning)
+```css
+/* ❌ BAD: Unlayered reset/vendor CSS crushes every @layer utility rule! */
+@import "legacy-vendor.css";
+@layer reset, base, components, utilities;
+@layer utilities { .text-brand { color: var(--brand); } }
+
+/* ✅ GOOD: Explicit layer order first + import vendor CSS into a lower layer */
+@layer reset, vendor, base, components, utilities;
+@import url("legacy-vendor.css") layer(vendor);
+@layer utilities { .text-brand { color: var(--brand); } }
+```
+**What to say aloud:** "Because unlayered normal styles always override layered normal styles regardless of specificity, wrapping third-party CSS with `layer(vendor)` immediately restores predictable layer precedence."
+
+### 6.4 Broken Scroll-Driven Animation (Never Animates on Scroll)
+```css
+/* ❌ BAD: `animation` shorthand placed AFTER `animation-timeline` resets it to `auto`! */
+.reveal {
+  animation-timeline: view();
+  animation-range: entry 0% cover 35%;
+  animation: fade-up linear both;
+}
+
+/* ✅ GOOD: Shorthand FIRST, timeline/range AFTER, wrapped in reduced-motion check */
+@media (prefers-reduced-motion: no-preference) {
+  .reveal {
+    animation: fade-up linear both;
+    animation-timeline: view();
+    animation-range: entry 0% cover 35%;
+  }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+```
+**What to say aloud:** "Putting `animation-timeline` before the `animation` shorthand silently resets it back to time-based `auto`. Putting it after—and gating behind `prefers-reduced-motion: no-preference`—runs the reveal smoothly off the main thread on the compositor."
+
+### 6.5 Broken `light-dark()` + `field-sizing: content` Form Controls
+```css
+/* ❌ BAD: Missing color-scheme + uncapped auto-grow textarea */
+:root {
+  --bg: light-dark(#fff, #111);
+}
+textarea { field-sizing: content; }
+
+/* ✅ GOOD: Declare color-scheme: light dark + min/max bounds in lh units */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(oklch(99% 0 0), oklch(17% 0.015 260));
+  --fg: light-dark(oklch(18% 0.01 260), oklch(94% 0.01 260));
+}
+textarea.auto-grow {
+  field-sizing: content;
+  min-block-size: 3lh;
+  max-block-size: 14lh;
+  background: var(--bg);
+  color: var(--fg);
+}
+```
+**What to say aloud:** "`light-dark()` silently stays on the light branch until `color-scheme: light dark` is declared. And `field-sizing: content` must always be bounded with `min-block-size` and `max-block-size` (using `lh` units so it scales with font zoom)."
+
+### 6.6 Pre-Interview 60-Second CSS Checklist
+- [ ] **Cascade:** `@layer` order declared first; unlayered beats layered; `!important` inverts layer order; `@scope` breaks ties by proximity.
+- [ ] **Layout:** Flex (1D) vs Grid (2D) vs Subgrid (cross-level alignment); `min-inline-size: 0` / `minmax(0, 1fr)`; `overflow: clip` for sticky.
+- [ ] **Positioning:** Top Layer + Anchor Positioning (`anchor-name`, `position-anchor`, `position-area`, `position-try-fallbacks`).
+- [ ] **Responsive:** `container-type: inline-size` (never `size` on auto-height boxes!), `svh` vs `dvh`, `clamp()` fluid type, logical properties.
+- [ ] **Color & Theme:** `oklch()` perceptual uniformity + `color-scheme: light dark` + `light-dark()`.
+- [ ] **Motion:** Compositor-only (`transform`, `opacity`), `animation-timeline` *after* `animation`, unique `view-transition-name`, `prefers-reduced-motion`.
+- [ ] **Progressive Enhancement:** `interpolate-size: allow-keywords`, `@starting-style` + `allow-discrete`, `field-sizing: content`, `content-visibility: auto` + `contain-intrinsic-size`.

@@ -1316,3 +1316,471 @@ export class TTLLRUCache {
 }
 ```
 **Follow-up Optimization (Senior):** To avoid expired entries occupying capacity before reads, perform a bounded active purge (or check expired head entries) during `set()`, or maintain a separate timer wheel for proactive eviction with `.unref()`.
+
+
+---
+
+# Crack the Interview: 2025–2026 Deep Research Expansion
+
+> **Verified for Node.js 22 LTS ("Jod") & Node.js 24 LTS ("Krypton") (2025–2026).** Everything below reflects unflagged defaults, real production migration gotchas, and the exact phrasing bar-raisers listen for in Mid, Senior, and Staff interviews.
+
+---
+
+## 1. 2025–2026 LTS Shifts & Migration Gotchas
+
+### Feature Timeline & Flag Matrix (Node 20 → 22 LTS → 24 LTS)
+
+| Capability | Node 20 LTS | Node 22 LTS ("Jod") | Node 24 LTS ("Krypton") | Production Gotcha / Migration Trap |
+|---|---|---|---|---|
+| **Web `fetch` / `Request` / `Response` / `FormData`** | Stable (Undici) | Stable (Undici v6) | Stable (Undici v7) | Default `fetch()` has **no per-request timeout** — always pass `AbortSignal.timeout(ms)`. Unconsumed response bodies leak sockets. |
+| **Native `WebSocket` client** | Experimental | Enabled by default | Stable global | Client-only (not a server). Must attach `error` + `close` listeners; no built-in auto-reconnect or ping/pong heartbeat options like `ws`. |
+| **`node:test` & `node:assert` + mocking** | Stable | Stable + coverage/watch | Mature (snapshot, mock timers) | Replaces Jest/Mocha for backend services with zero transpilation; pair with `node --test --experimental-test-coverage`. |
+| **`--env-file` & `--watch`** | Added (`20.6` / `18.11`) | Stable (`--env-file-if-exists`) | Stable | **Does NOT override** existing `process.env` vars (unlike `dotenv({ override: true })`), and lacks variable expansion (`$HOST:$PORT`). |
+| **Native `require(esm)`** | Unsupported (`ERR_REQUIRE_ESM`) | Unflagged in `22.12+` | Stable default | Fails with `ERR_REQUIRE_ASYNC_MODULE` if the ESM graph contains **top-level `await`**! |
+| **TypeScript Type Stripping** | Unsupported | Flag in `22.6` → default in `22.18+` | Enabled by default | **Erasable syntax only** (no `enum`, `namespace`, parameter properties). Ignores `tsconfig.json`. Does **zero** type-checking (`tsc --noEmit` still required). |
+| **Permission Model** | Experimental (`--experimental-permission`) | Experimental | Stable (`--permission`) | Deny-by-default once `--permission` is passed; requires explicit `--allow-fs-read`, `--allow-fs-write`, `--allow-child-process`, etc. **Not** a kernel sandbox — pair with containers/seccomp. |
+| **`AsyncContextFrame`** | Old `async_hooks` promise hooks | Behind `--experimental-async-context-frame` | **Default** for `AsyncLocalStorage` | Big throughput win & fewer leaked contexts, **but** third-party APM agents hooking old internal `async_hooks` APIs must be upgraded before migrating to Node 24. |
+| **Global `URLPattern` & V8 13.6** | Not global | Not global | Global `URLPattern`, `using`, `Error.isError`, `RegExp.escape`, `Float16Array` | Watch polyfills overriding globals; `using` / `Symbol.dispose` enables deterministic cleanup of DB connections, file handles, and locks. |
+
+### 6 Migration Gotchas That Break Real Node 22 → 24 Upgrades
+
+1. **`require(esm)` + Top-Level `await`:** Synchronous `require()` cannot suspend the JS stack. If a dependency adds a top-level `await`, every CJS caller breaks with `ERR_REQUIRE_ASYNC_MODULE`. Fix: migrate callers to dynamic `await import()` or remove top-level `await` from library entrypoints.
+2. **Type Stripping ≠ `ts-node` / `tsx`:**
+   - Must use explicit `.ts` extensions on relative imports (`import { x } from './x.ts'`).
+   - Type-only imports **must** use `import type { Foo } from './types.ts'` or Node tries to resolve a missing runtime export.
+   - Use `as const` objects instead of `enum` so code stays 100% erasable (and works cleanly with TypeScript 5.8+'s `--erasableSyntaxOnly`).
+   - Opt-out flag if a legacy loader conflicts: `--no-experimental-strip-types`.
+3. **Permission Model Is Defense-in-Depth, Not a Hard Sandbox:** `--permission` restricts Node's own APIs (`fs`, `child_process`, `worker_threads`, addons unless `--allow-addons`), which stops accidental or supply-chain exfiltration, **not** native C++ addon memory corruption or kernel exploits. Also check `--allow-fs-read=/app/*` vs trailing slashes.
+4. **Native `fetch` Pool & Timeout Defaults:** Undici's global dispatcher reuses keep-alive sockets. If a downstream API silently drops idle connections or stalls, requests hang unless you set `signal: AbortSignal.timeout(5000)` and configure `Agent` limits (`connections`, `keepAliveTimeout`, `headersTimeout`, `bodyTimeout`).
+5. **`AsyncContextFrame` vs Legacy `AsyncLocalStorage` Edge Cases:** Under the old implementation, nested callback wrappers (old Redis/MySQL/queue clients) sometimes accidentally captured or dropped context across pooled callbacks. With `AsyncContextFrame`, context is lexically bound to the async continuation frame — still verify custom connection pools using `AsyncResource.bind()` so user/tenant IDs don't leak between requests!
+6. **`--env-file` Precedence & Secrets:** In Kubernetes/Docker, env vars injected by the orchestrator win over `--env-file`. Never commit `.env.prod`; use `--env-file-if-exists=.env` for local dev only.
+
+### Native TypeScript + `node:test` Zero-Build Snippet (Node 24 LTS)
+
+```ts
+// math.ts — erasable syntax only (runs directly via `node math.test.ts`)
+import type { CurrencyCode } from './types.ts';
+
+export const Status = {
+  Pending: 'PENDING',
+  Settled: 'SETTLED',
+} as const;
+
+export function formatMinorUnits(amount: bigint, currency: CurrencyCode): string {
+  const major = amount / 100n;
+  const minor = String(amount % 100n).padStart(2, '0');
+  return `${currency} ${major}.${minor}`;
+}
+
+// math.test.ts — built-in runner, zero Jest/ts-node dependency
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { formatMinorUnits } from './math.ts';
+
+describe('formatMinorUnits', () => {
+  it('formats exact minor units without float precision loss', () => {
+    assert.equal(formatMinorUnits(1999n, 'USD'), 'USD 19.99');
+  });
+});
+```
+
+---
+
+## 2. Ten Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+### Q1: "Explain the Node.js Event Loop and how it handles concurrency."
+- **60-Second Answer:** "Node runs JavaScript on a single main thread inside libuv's event loop, delegating non-blocking OS I/O (epoll/kqueue/IOCP) to the kernel and blocking ops (file I/O, DNS `lookup`, zlib, crypto) to libuv's thread pool (default 4 threads). Each loop iteration cycles through timers, pending callbacks, poll, check (`setImmediate`), and close callbacks. Between every phase — and after every callback in modern Node — V8 drains `process.nextTick` first, then the Promise microtask queue. So concurrency comes from overlapping I/O waits, not running JS in parallel."
+- **3-Minute Deep-Dive:** Walk through the exact 6 libuv phases, emphasizing that **poll** is where Node actually sleeps waiting for OS readiness (bounded by the nearest timer deadline). Explain the microtask starvation bug: recursive `process.nextTick` or unresolved chains of `Promise.resolve().then(...)` starve timers and I/O poll indefinitely. Contrast `setTimeout(fn, 0)` vs `setImmediate(fn)` (non-deterministic at top level due to OS timer clamping to 1ms, deterministic inside an I/O callback where `setImmediate` always fires first). Mention `UV_THREADPOOL_SIZE` (default 4, max 1024) and the classic production outage where slow `dns.lookup` or heavy `crypto.scrypt` exhausts the 4-thread pool and freezes unrelated `fs.readFile` calls. Close with Worker Threads / clustering for CPU-bound work.
+
+### Q2: "When would you use `Worker Threads` vs `child_process` vs `Cluster`?"
+- **60-Second Answer:** "`Cluster` scales the same HTTP server across CPU cores by forking processes sharing a TCP port. `child_process` (`spawn`/`execFile`) isolates untrusted code, runs non-Node binaries, or protects against native crashes. `Worker Threads` run parallel JS inside one process with lower memory overhead and support zero-copy `ArrayBuffer` transfer or `SharedArrayBuffer` + `Atomics` for CPU-bound tasks like image processing, parsing, or crypto."
+- **3-Minute Deep-Dive:** Detail the failure-domain tradeoff: an uncaught exception or OOM in a Worker Thread can still compromise the parent process if unmanaged, whereas a crashed child process is cleanly isolated at the OS level. For `Worker Threads`, explain why you **must** use a bounded worker pool (e.g., `piscina`, sized to `os.availableParallelism()`) rather than spawning a thread per request — V8 isolate startup costs tens of ms and MBs of RAM. Distinguish structured cloning (copies data) vs transferable objects (`postMessage(buf, [buf.buffer])`, O(1) ownership handoff) vs `SharedArrayBuffer` (true shared memory needing `Atomics.wait`/`notify` or lock-free discipline). Note Kubernetes realities: in containers, single-process pods scaled horizontally by HPA often beat `Cluster` because readiness probes, memory limits, and graceful restarts are cleaner per container.
+
+### Q3: "How does `AsyncLocalStorage` work in Node 24 LTS, and what are its pitfalls?"
+- **60-Second Answer:** "`AsyncLocalStorage` propagates request-scoped context — like trace IDs, tenant IDs, or DB transaction handles — across async boundaries without threading parameters through every function. In Node 24 LTS, it runs on `AsyncContextFrame` by default, which is faster and safer than the older `async_hooks`-based propagation."
+- **3-Minute Deep-Dive:** Explain how `storage.run(store, fn)` creates an immutable frame bound to the async call tree (promises, timers, event emitters invoked synchronously inside `fn`). Highlight the #1 production bug: **context loss across pre-existing EventEmitters or manual queues** (e.g., an in-memory batcher or custom connection pool created at module startup). When a queued callback runs outside the originating request's frame, `getStore()` returns `undefined` — or worse, the *wrong* tenant's store! Fix by wrapping callbacks with `AsyncResource.bind(cb)`. Note the second pitfall: mutating shared store objects across concurrent child promises causes race bugs — treat stores as immutable snapshots or copy-on-write.
+
+### Q4: "How do Streams and Backpressure prevent OOM crashes in Node.js?"
+- **60-Second Answer:** "Streams process data chunk-by-chunk instead of buffering whole payloads in memory. Backpressure happens when the consumer is slower than the producer: `writable.write(chunk)` returns `false` once its buffer crosses `highWaterMark`, telling the producer to pause until the `'drain'` event fires. Always use `stream.pipeline()` rather than `.pipe()` so errors and teardown propagate cleanly without leaking file descriptors or sockets."
+- **3-Minute Deep-Dive:** Contrast `highWaterMark` defaults (64 KiB for `fs.createReadStream`, 16 KiB for generic streams, 16 objects for `objectMode`). Explain why `.pipe()` is a trap in production: if a transform or destination errors, `.pipe()` does **not** destroy upstream streams, leaking sockets and hanging HTTP responses. Show how `pipeline(src, transform, dst)` (from `node:stream/promises`) handles abort signals, error cleanup, and proper backpressure end-to-end. Mention `for await (const chunk of readable)` async iteration for readable code with automatic backpressure, and note Web Streams (`ReadableStream`) interop via `Readable.fromWeb` / `Readable.toWeb` when bridging `fetch()` responses to Node disk/socket streams.
+
+### Q5: "How do you diagnose and fix a memory leak or event loop lag in production?"
+- **60-Second Answer:** "For event loop lag, I measure `monitorEventLoopDelay()` (`node:perf_hooks`) for p95/p99 lag and capture CPU profiles (`.cpuprofile` via Inspector or `clinic`/pyroscope) to find synchronous hotspots like giant `JSON.parse`, catastrophic regexes, or tight loops. For memory leaks, I track `rss`, `heapUsed`, `external`, and `arrayBuffers`, then take two or three V8 heap snapshots under load and diff the retainers — filtering for objects that monotonically grow after forced GC."
+- **3-Minute Deep-Dive:** Distinguish the 4 memory buckets: V8 heap (`heapUsed`), native C++ buffers (`external` / `arrayBuffers` — common with unfreed `Buffer`s or image libs), stack, and RSS fragmentation. Walk through the top 5 real Node leak patterns: (1) unbounded in-memory `Map`/LRU caches without TTL or eviction, (2) forgotten `EventEmitter` listeners (triggering `MaxListenersExceededWarning`), (3) closures retaining large request objects inside timers/callbacks, (4) unconsumed `fetch()` response bodies holding Undici sockets, (5) `setInterval` created per request without `clearInterval`. Emphasize doing heap snapshots safely on a drained/canary pod (snapshot serialization pauses the event loop and temporarily spikes RSS!).
+
+### Q6: "Explain `require(esm)` and native TypeScript type stripping in Node 22/24."
+- **60-Second Answer:** "Node 22.12+ and Node 24 LTS allow CommonJS files to synchronously `require()` ESM modules — as long as the ESM graph has no top-level `await`. Node 22.18+ and 24 LTS also strip TypeScript types by default so you can run `.ts` files directly without `ts-node` or `tsx`, provided you only use erasable syntax (no `enum`, `namespace`, or parameter properties)."
+- **3-Minute Deep-Dive:** Explain why Node kept type stripping strictly *erasable*: replacing type tokens with whitespace preserves line/column numbers without source maps and adds minimal startup overhead. Clarify what still belongs in CI: `tsc --noEmit` for actual type checking, and bundlers/compilers (`tsc`, `esbuild`, `swc`) when targeting older runtimes or emitting declarations (`.d.ts`). For dual-package CJS/ESM libraries, explain `package.json` `"exports"` conditional ordering (`"types"`, `"import"`, `"require"`, `"default"`), the **dual-package hazard** (loading both CJS and ESM copies breaks `instanceof` and module-level singletons), and how `require(esm)` reduces the need to ship duplicate CJS builds at all.
+
+### Q7: "How do you build a graceful shutdown handler for Node.js in Kubernetes?"
+- **60-Second Answer:** "On `SIGTERM`, immediately mark the readiness probe as failing (`isShuttingDown = true`) so K8s stops routing new traffic, stop accepting new connections via `server.close()`, let in-flight requests drain within a bounded grace period (shorter than `terminationGracePeriodSeconds`), close DB/Redis/Kafka clients in reverse dependency order, and force-exit with a non-zero code if the hard timeout fires."
+- **3-Minute Deep-Dive:** Highlight the classic K8s race condition: `SIGTERM` arrives at the pod *concurrently* with kube-proxy updating iptables endpoints, so new requests can still arrive for 1–5 seconds after `SIGTERM`. Solution: add a brief `preStop` sleep (or delay `server.close()` for 2–5s after flipping `/ready` to 503) so draining is truly zero-downtime. Also note Node HTTP keep-alive: `server.close()` waits for idle keep-alive sockets unless you call `server.closeIdleConnections()` (available in Node 18.2+/22/24) and `server.closeAllConnections()` on hard timeout. Always `.unref()` the hard-shutdown timer so it doesn't keep the event loop alive during a clean drain.
+
+### Q8: "How do you secure a Node.js API against common production vulnerabilities?"
+- **60-Second Answer:** "I defend in layers: strict schema validation (Zod/TypeBox/AJV) at every boundary, parameterized queries to block SQL/NoSQL injection, constant-time comparisons (`crypto.timingSafeEqual`) for tokens/HMACs, safe regexes or linear-time engines (`re2`) to prevent ReDoS, rate limiting and body-size limits, `helmet`/strict CORS, dependency pinning with lockfiles/audits, and in Node 24 LTS, the stable Permission Model (`--permission`) to restrict filesystem and child-process access."
+- **3-Minute Deep-Dive:** Drill into **prototype pollution** (`__proto__`, `constructor.prototype` via unsafe recursive merges — mitigate with `Object.create(null)`, `Map`, or schema allowlists), **SSRF** (blocking internal RFC1918/metadata IPs like `169.254.169.254` after DNS resolution, not just string matching URLs), **JWT traps** (pinning allowed `algorithms` so `alg: none` or RS256→HS256 confusion fails), and **event-loop DoS** (`JSON.parse` size caps, bcrypt/scrypt async off-thread sizing, `keepAliveTimeout` > LB idle timeout to prevent 502s). Explain why `--permission` in Node 24 is a great supply-chain seatbelt for scripts/workers while still needing container isolation.
+
+### Q9: "How do `keepAliveTimeout` and `headersTimeout` cause intermittent 502 Bad Gateway errors behind an ALB/Nginx?"
+- **60-Second Answer:** "Node's default HTTP `keepAliveTimeout` is 5 seconds, while ALBs and Nginx often default to 60 seconds. If Node closes an idle socket at second 5 at the exact instant the load balancer forwards a new request down it, the LB gets a connection reset and returns HTTP 502 to the client. Set `server.keepAliveTimeout` slightly *higher* than the LB idle timeout (e.g., 65s) and `server.headersTimeout` slightly higher than `keepAliveTimeout` (e.g., 66s)."
+- **3-Minute Deep-Dive:** Trace the exact TCP FIN/RST race: LB reuses the pooled connection just as Node sends FIN; LB's write hits a closing socket and triggers RST; non-idempotent `POST` requests aren't retried by the LB, producing mysterious 502s with zero logs on the Node app! Explain the inverse relationship with `server.headersTimeout` (if lower than `keepAliveTimeout`, Node drops headers prematurely or throws timeout errors). Mention `requestTimeout` (default 300s) for slow-loris protection and tuning `maxRequestsPerSocket` if you need periodic LB rebalancing after pod scale-up.
+
+### Q10: "How do you prevent `Promise.all` pitfalls and implement resilient outbound HTTP calls?"
+- **60-Second Answer:** "`Promise.all` fails fast on the first rejection and **does not cancel** the remaining in-flight promises, which can waste resources or leave unhandled rejections if you aren't careful. For independent fan-outs, use `Promise.allSettled` or bounded concurrency (`p-limit`). Every outbound `fetch()` call should have an `AbortSignal.timeout()`, retry with exponential backoff + jitter *only* for idempotent transient errors (429/502/503/504/network), and a circuit breaker when a dependency degrades."
+- **3-Minute Deep-Dive:** Show how to wire a combined abort signal (`AbortSignal.any([reqSignal, AbortSignal.timeout(3000)])`) so client disconnects *immediately* cancel downstream calls and free Undici sockets. Warn about **retry storms**: retrying non-idempotent `POST /payments` duplicates charges unless protected by an `Idempotency-Key` header; retrying without jitter synchronizes thundering herds. Explain bulkheading (separate Undici `Agent` pools per upstream service) so one slow vendor can't consume all sockets and take down unrelated endpoints.
+
+---
+
+## 3. Six Interviewer Follow-Up Trap Chains
+
+### Trap Chain 1: Event Loop & Microtasks
+- **Initial Q:** "Does `setTimeout(fn, 0)` run before or after a resolved `Promise.then()`?"
+- **Trap Follow-Up 1:** "Okay, `Promise.then()` runs first. What about `process.nextTick()` vs `Promise.then()` vs `queueMicrotask()`?"
+- **Trap Follow-Up 2:** "If a hot API handler recursively calls `process.nextTick` to break up work, why does `/health` start timing out even though CPU isn't 100%?"
+- **Winning Answer:** "`process.nextTick` drains in its own queue **before** the Promise microtask queue (`Promise.then` and `queueMicrotask` share the microtask queue in FIFO order), and both drain completely before libuv advances to the next phase. Recursive `nextTick` therefore *never* returns to the poll phase to accept `/health` or timer callbacks — you broke the event loop into an infinite microtask stall. To yield cooperatively so I/O and health checks run, use `setImmediate()`."
+
+### Trap Chain 2: Cluster vs Libuv Thread Pool vs Worker Threads
+- **Initial Q:** "Our Node API handles 500 req/s fine, except file compression + bcrypt logins slow down *every* endpoint, even simple JSON health checks. Why?"
+- **Trap Follow-Up 1:** "Wait — bcrypt and zlib run async in libuv, not on the main thread! Why would they slow down an unrelated `fs.readFile`?"
+- **Trap Follow-Up 2:** "So we just bump `UV_THREADPOOL_SIZE` to 128 and problem solved, right?"
+- **Winning Answer:** "All three share libuv's default 4-thread pool (`UV_THREADPOOL_SIZE=4`). Four slow bcrypt/zlib jobs saturate the pool, queuing every `fs.readFile` and `dns.lookup`. Bumping it to 128 on a 4-vCPU pod just causes massive OS context-switching, CPU contention, and tail-latency spikes because libuv threads aren't free parallelism. Match pool size roughly to available cores (or slightly higher if mostly blocking disk), isolate CPU-heavy crypto/compression into a bounded `Worker` pool or separate service, and check container CPU quota throttling."
+
+### Trap Chain 3: `AsyncLocalStorage` & Context Leaks
+- **Initial Q:** "In Node 24, `AsyncLocalStorage` uses `AsyncContextFrame` so it can never leak user IDs across requests, right?"
+- **Trap Follow-Up 1:** "Wait — what if two requests push callbacks into a singleton in-memory queue or custom DB pool?"
+- **Trap Follow-Up 2:** "And what if a handler mutates `store.userId = ...` inside a forked `Promise.all`?"
+- **Winning Answer:** "`AsyncContextFrame` fixes internal propagation overhead and edge cases, **not** user-space sharing bugs. If you push a bare callback into a singleton queue processed by an emitter created at startup, the callback loses its originating frame unless captured with `AsyncResource.bind()`. And because `store` is passed by JS object reference, mutating it inside concurrent branches corrupts sibling branches. Keep the store immutable and pass a new object into nested `als.run()` calls."
+
+### Trap Chain 4: `fetch()` Memory Leaks & Timeouts
+- **Initial Q:** "We replaced `axios` with native `fetch()` in Node 22/24 and suddenly our pods leak sockets and hang under upstream slowness."
+- **Trap Follow-Up 1:** "We wrapped `fetch` in `Promise.race([fetch(url), timeoutPromise])`. Doesn't that fix hanging?"
+- **Trap Follow-Up 2:** "What if the status is `404` or `500` and we throw without reading `res.text()` or `res.json()`?"
+- **Winning Answer:** "`Promise.race` only rejects the caller's promise — it **does not cancel** the underlying HTTP request, so the socket stays busy. Always pass `signal: AbortSignal.timeout(ms)`. Second, if you check `if (!res.ok) throw ...` without draining or cancelling `res.body`, Undici holds the connection waiting for the unread body to finish. Always call `await res.body?.cancel()` (or consume it) on non-OK paths."
+
+### Trap Chain 5: Node.js Streams Error Handling
+- **Initial Q:** "We pipe a huge S3 download through gzip directly to the HTTP response with `src.pipe(gzip).pipe(res)`. Is this memory-safe?"
+- **Trap Follow-Up 1:** "It's memory-safe on the happy path — what happens when the user closes their browser tab mid-download?"
+- **Trap Follow-Up 2:** "What if S3 throws a socket error halfway through?"
+- **Winning Answer:** "Classic `.pipe()` trap: neither client abort nor mid-stream S3 error tears down the other streams in the chain. `gzip` and `src` leak memory and file descriptors/sockets until the container hits `EMFILE` or OOM. Use `pipeline(src, gzip, res)` from `node:stream/promises` with an `AbortController` tied to `req`/`res` close so every stream in the chain is destroyed deterministically on error or abort."
+
+### Trap Chain 6: Native TypeScript Type Stripping
+- **Initial Q:** "Can we delete `tsc` and `tsx` in Node 24 LTS and just run `node src/server.ts` in production?"
+- **Trap Follow-Up 1:** "What happens the first time someone writes `enum Role { Admin, User }` or `constructor(public id: string)`?"
+- **Trap Follow-Up 2:** "And how do you catch a type bug where a function receives `string` instead of `number`?"
+- **Winning Answer:** "Node 24 only performs **erasable type stripping** — it removes annotations without transforming code. `enum`, `namespace`, and parameter properties crash at runtime unless you pass `--experimental-transform-types` or ban them via `erasableSyntaxOnly: true`. Also, Node ignores `tsconfig.json` and runs **zero** type-checking — so you still keep `tsc --noEmit` in CI and use explicit `.ts` import extensions and `import type`. For apps with simple erasable TS, running `node src/server.ts` is fine; for libraries publishing `.d.ts` or legacy TS features, keep a build step."
+
+---
+
+## 4. Leveling / Bar-Raiser Rubric (Mid vs Senior vs Staff)
+
+| Dimension | Mid-Level (L4) | Senior (L5) — Strong Hire | Staff / Principal (L6) — Strong Hire | Reject / Red Flag |
+|---|---|---|---|---|
+| **Event Loop & Runtime** | Explains async I/O vs blocking code; knows `async/await` is non-blocking. | Maps libuv phases, microtask vs macrotask starvation, `UV_THREADPOOL_SIZE`, and Worker Thread tradeoffs. | Predicts tail-latency interactions between GC pauses, event-loop lag, thread pool saturation, and container CPU quotas (CFS throttling). | Thinks "Node spawns a thread per HTTP request" or "`Promise.all` runs JS in parallel across CPU cores." |
+| **Memory & Reliability** | Uses `try/catch`, basic timeouts, and `process.on('uncaughtException')`. | Diagnoses leaks via heap snapshot diffs; uses `pipeline()`, `AbortSignal.timeout`, graceful K8s shutdown, and `keepAliveTimeout` tuning. | Designs systemic backpressure, load shedding (fail fast when event loop lag > threshold), bulkheaded connection pools, and SLO-driven alerting. | Swallows `uncaughtException` and keeps serving traffic from corrupted state; uses unbounded in-memory caches. |
+| **Modern Node (22/24 LTS)** | Uses `fetch`, `node:test`, and ESM imports comfortably. | Explains `require(esm)` limits, type stripping vs `tsc`, `AsyncContextFrame`, and Permission Model scope/limits. | Drives org-wide zero-downtime Node LTS upgrade plans, dual-package hazard elimination, and supply-chain hardening baselines. | Claims Node 24's type stripping replaces `tsc` type-checking or `--permission` makes untrusted arbitrary code 100% kernel-safe. |
+| **Security & Correctness** | Validates inputs and uses parameterized SQL. | Defends against ReDoS, SSRF, prototype pollution, JWT `alg` confusion, and `timingSafeEqual` pitfalls. | Builds reusable secure-by-default service templates, threat-models trust boundaries, and automates dependency/runtime guardrails. | Concatenates SQL strings, trusts raw `JSON.parse` size/depth, or retries non-idempotent `POST` payments automatically. |
+| **Communication & Tradeoffs** | Answers accurately when guided. | Gives crisp 60s summary first, then offers concrete metrics, failure modes, and alternatives unprompted. | Quantifies blast radius, migration cost, operational burden, and "what I would NOT build" in ambiguous distributed problems. | Hand-waves with buzzwords ("just use Kafka/microservices") without naming failure modes or tradeoffs. |
+
+---
+
+## 5. Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A)
+
+1. **Q:** Node.js 24 LTS codename? → **A:** **"Krypton"** (Node 22 LTS is "Jod").
+2. **Q:** Default `UV_THREADPOOL_SIZE` and what shares it? → **A:** **4**; shared by `fs` (non-sync), `dns.lookup`, `zlib`, `crypto` (`pbkdf2`/`scrypt`/`randomBytes` async).
+3. **Q:** `process.nextTick` vs `Promise.then` vs `setImmediate`? → **A:** `nextTick` → Promise microtasks (`then`/`queueMicrotask`) → next libuv phase (`setImmediate` in Check phase).
+4. **Q:** Why can `setTimeout(fn, 0)` fire after `setImmediate(fn)`? → **A:** Inside an I/O callback (Poll phase), the next phase is always **Check** (`setImmediate`) before Timers.
+5. **Q:** What happens when `require(esm)` hits top-level `await`? → **A:** Throws **`ERR_REQUIRE_ASYNC_MODULE`** (CJS `require` is synchronous).
+6. **Q:** Does Node 24 type stripping run `enum`s or type-check? → **A:** **No** to both — erasable syntax only, ignores `tsconfig.json`, still run `tsc --noEmit`.
+7. **Q:** What backs `AsyncLocalStorage` by default in Node 24? → **A:** **`AsyncContextFrame`** (faster and cleaner context isolation).
+8. **Q:** How do you cancel a timed-out `fetch()` cleanly? → **A:** `fetch(url, { signal: AbortSignal.timeout(ms) })` — never `Promise.race` alone.
+9. **Q:** Why drain or cancel `res.body` on a `404`/`500` `fetch()`? → **A:** Unconsumed bodies keep Undici sockets occupied and leak connections.
+10. **Q:** Why use `stream.pipeline()` instead of `.pipe()`? → **A:** `.pipe()` does not propagate errors or destroy upstream streams, leaking FDs/sockets.
+11. **Q:** Fix for intermittent 502s behind ALB/Nginx? → **A:** Set `server.keepAliveTimeout` **>** LB idle timeout (e.g., 65s) and `server.headersTimeout` **>** `keepAliveTimeout` (e.g., 66s).
+12. **Q:** What does `--env-file` NOT do? → **A:** It does **not** override existing `process.env` vars and does not do `$VAR` expansion.
+13. **Q:** Is Node 24's `--permission` flag a kernel sandbox? → **A:** **No** — it is process-level defense-in-depth; pair with containers/seccomp.
+14. **Q:** Best way to measure event loop lag in Node? → **A:** `monitorEventLoopDelay()` from `node:perf_hooks` (track p95/p99/max).
+15. **Q:** What does `unref()` do on a `setTimeout` / `setInterval`? → **A:** Prevents the timer from keeping the event loop alive when no other work remains.
+16. **Q:** Why avoid `server.close()` alone during K8s `SIGTERM`? → **A:** Idle keep-alive sockets keep the server open; call `closeIdleConnections()` and enforce a bounded shutdown timeout.
+17. **Q:** `Promise.all` vs `Promise.allSettled`? → **A:** `all` rejects fast (without cancelling siblings); `allSettled` waits for every outcome (`fulfilled`/`rejected`).
+18. **Q:** Fastest zero-copy handoff to a `Worker` thread? → **A:** Transferable `ArrayBuffer` (`postMessage(buf, [buf.buffer])`) or `SharedArrayBuffer` + `Atomics`.
+19. **Q:** Safe comparison for HMACs / API tokens? → **A:** **`crypto.timingSafeEqual(a, b)`** (after checking equal byte length) to stop timing side-channels.
+20. **Q:** Built-in zero-dependency test runner command in Node 22/24? → **A:** `node --test` (with `node:test` and `node:assert/strict`).
+
+
+---
+
+## 6. Production Playbooks, Copy-Paste Patterns & Debugging Checklists
+
+### 6.1 Graceful Shutdown & ALB Keep-Alive Alignment (Node.js 22/24 LTS)
+
+```ts
+import http from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+
+let isShuttingDown = false;
+
+const server = http.createServer((req, res) => {
+  if (req.url === '/ready') {
+    res.writeHead(isShuttingDown ? 503 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ready: !isShuttingDown }));
+    return;
+  }
+  if (req.url === '/health') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ status: 'ok' }));
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('ok');
+});
+
+// Prevent intermittent 502 Bad Gateway behind AWS ALB / Nginx (default LB idle = 60s)
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000; // MUST exceed keepAliveTimeout
+server.requestTimeout = 30_000; // Slow-loris defense
+
+async function shutdown(signal: string): Promise<void> {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`[shutdown] received ${signal}, failing /ready`);
+
+  // Hard cap shorter than Kubernetes terminationGracePeriodSeconds (e.g. 30s)
+  const hardExit = setTimeout(() => {
+    console.error('[shutdown] timeout reached, forcing exit');
+    server.closeAllConnections();
+    process.exit(1);
+  }, 20_000);
+  hardExit.unref();
+
+  // Wait briefly for kube-proxy / LB endpoint deregistration
+  await delay(3_000);
+
+  await new Promise<void>((resolve) => {
+    server.close(() => resolve());
+    server.closeIdleConnections();
+  });
+
+  // Close DB / Redis / Kafka pools in reverse dependency order here:
+  // await Promise.allSettled([kafkaProducer.disconnect(), redis.quit(), pool.end()]);
+  console.log('[shutdown] clean exit');
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => void shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+
+server.listen(Number(process.env.PORT ?? 3000));
+```
+
+### 6.2 Safe Outbound `fetch()` Wrapper (Timeout + Body Drain + Bounded Retry)
+
+```ts
+import { setTimeout as delay } from 'node:timers/promises';
+
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+
+interface FetchOptions {
+  timeoutMs?: number;
+  maxRetries?: number;
+  idempotent?: boolean;
+  callerSignal?: AbortSignal;
+  headers?: Record<string, string>;
+}
+
+export async function safeFetch(url: string, init: RequestInit = {}, opts: FetchOptions = {}): Promise<Response> {
+  const {
+    timeoutMs = 3_000,
+    maxRetries = 2,
+    idempotent = (init.method ?? 'GET').toUpperCase() === 'GET',
+    callerSignal,
+  } = opts;
+
+  const attempts = idempotent ? maxRetries + 1 : 1;
+
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const signals = [AbortSignal.timeout(timeoutMs)];
+    if (callerSignal) signals.push(callerSignal);
+    const signal = AbortSignal.any(signals);
+
+    try {
+      const res = await fetch(url, { ...init, signal });
+
+      if (res.ok) return res;
+
+      if (!RETRYABLE_STATUSES.has(res.status) || attempt === attempts) {
+        return res; // caller MUST read or cancel res.body
+      }
+
+      // CRITICAL: release socket before retrying
+      await res.body?.cancel();
+    } catch (err) {
+      if (attempt === attempts || callerSignal?.aborted) {
+        throw err;
+      }
+    }
+
+    // Exponential backoff with full jitter to avoid thundering herds
+    const baseMs = Math.min(200 * 2 ** (attempt - 1), 2_000);
+    await delay(Math.floor(Math.random() * baseMs));
+  }
+
+  throw new Error('unreachable');
+}
+```
+
+### 6.3 `AsyncLocalStorage` + `AsyncContextFrame` Safe Request Context (Node 24 LTS)
+
+```ts
+import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+
+export interface RequestContext {
+  readonly requestId: string;
+  readonly tenantId: string;
+  readonly userId?: string;
+}
+
+const requestAls = new AsyncLocalStorage<RequestContext>();
+
+export function runWithContext<T>(
+  ctx: Pick<RequestContext, 'tenantId' | 'userId'>,
+  fn: () => T,
+): T {
+  const frozen: RequestContext = Object.freeze({
+    requestId: randomUUID(),
+    tenantId: ctx.tenantId,
+    userId: ctx.userId,
+  });
+  return requestAls.run(frozen, fn);
+}
+
+export function getContext(): RequestContext | undefined {
+  return requestAls.getStore();
+}
+
+/**
+ * Use when passing a callback to a pre-existing singleton queue / EventEmitter / pool
+ * so the originating request's AsyncContextFrame is preserved across the handoff.
+ */
+export function bindCallback<Args extends unknown[], R>(fn: (...args: Args) => R): (...args: Args) => R {
+  return AsyncResource.bind(fn);
+}
+```
+
+### 6.4 Backpressure-Safe Streaming Pipeline with Abort Handling
+
+```ts
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { createGzip } from 'node:zlib';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+export async function streamGzippedFile(
+  filePath: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  const ac = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) ac.abort();
+  };
+  res.once('close', onClose);
+
+  res.writeHead(200, {
+    'content-type': 'application/octet-stream',
+    'content-encoding': 'gzip',
+  });
+
+  try {
+    await pipeline(
+      createReadStream(filePath, { highWaterMark: 64 * 1024 }),
+      createGzip({ level: 6 }),
+      res,
+      { signal: ac.signal },
+    );
+  } catch (err: unknown) {
+    // Client closed tab mid-download — expected abort, not a 500 crash
+    if ((err as NodeJS.ErrnoException)?.name !== 'AbortError') {
+      throw err;
+    }
+  } finally {
+    res.off('close', onClose);
+  }
+}
+```
+
+### 6.5 Event Loop Lag Monitor & Production Load Shedding
+
+```ts
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+
+const histogram = monitorEventLoopDelay({ resolution: 20 });
+histogram.enable();
+
+export function getEventLoopStats() {
+  return {
+    meanMs: +(histogram.mean / 1e6).toFixed(2),
+    p50Ms: +(histogram.percentile(50) / 1e6).toFixed(2),
+    p95Ms: +(histogram.percentile(95) / 1e6).toFixed(2),
+    p99Ms: +(histogram.percentile(99) / 1e6).toFixed(2),
+    maxMs: +(histogram.max / 1e6).toFixed(2),
+  };
+}
+
+export function shouldShedLoad(maxP99Ms = 200): boolean {
+  return histogram.percentile(99) / 1e6 > maxP99Ms;
+}
+```
+
+### 6.6 Node 24 LTS Permission Model & Container Hardening Commands
+
+```bash
+# Run a worker script with least-privilege filesystem & zero shell/env access:
+node --permission \
+  --allow-fs-read=/app/config \
+  --allow-fs-read=/app/dist \
+  --allow-fs-write=/tmp/job-output \
+  dist/worker.js
+
+# Run native TypeScript directly with zero build step (erasable syntax only):
+node --env-file-if-exists=.env --watch src/server.ts
+
+# Built-in test runner with coverage & JUnit/spec output:
+node --test --experimental-test-coverage --test-reporter=spec src/**/*.test.ts
+
+# Inspect ESM/CJS dual-package hazards or module resolution issues:
+node --trace-warnings --throw-deprecation src/server.ts
+
+# Generate heap snapshot or CPU profile safely during diagnosis:
+node --heapsnapshot-signal=SIGUSR2 --cpu-prof-dir=/tmp/profiles src/server.ts
+```
+
+### 6.7 Incident Triage Decision Tree (Interview Whiteboard Reference)
+
+| Symptom in Production | First 3 Metrics / Signals to Check | Most Likely Root Cause | Immediate Mitigation & Permanent Fix |
+|---|---|---|---|
+| **p99 latency spikes, CPU < 40%** | `monitorEventLoopDelay()`, `UV_THREADPOOL_SIZE` queue, outbound `fetch` timeouts | `dns.lookup` / `fs` / `crypto` exhausting 4-thread libuv pool, or synchronous `JSON.parse`/ReDoS | Check slow deps; move CPU work to bounded `Worker` pool; replace catastrophic regexes with `re2` |
+| **Intermittent 502s behind ALB/Nginx** | Zero app error logs, LB target reset count, `server.keepAliveTimeout` | Node's default 5s `keepAliveTimeout` < LB's 60s idle timeout | Set `keepAliveTimeout = 65_000`, `headersTimeout = 66_000` |
+| **Slow RSS climb → OOMKilled** | `heapUsed` vs `external` vs `arrayBuffers`; 3-snapshot heap diff | Unbounded `Map`/cache, unclosed `EventEmitter` listeners, unconsumed `fetch` bodies | Add bounded LRU + TTL; `pipeline()` for streams; `res.body?.cancel()` on non-OK `fetch` |
+| **Sudden crash after Node 22→24 upgrade** | Error code `ERR_REQUIRE_ASYNC_MODULE` or TS syntax error | Dependency added top-level `await` inside CJS `require(esm)`, or non-erasable TS `enum` | Switch caller to `await import()`; replace `enum` with `as const` |
+| **Wrong tenant data under load** | `AsyncLocalStorage.getStore()` across pooled/emitter callbacks | Shared mutable store object or callback pushed into singleton emitter without `AsyncResource.bind` | Freeze context objects; wrap queued callbacks with `AsyncResource.bind()` |
+| **All endpoints hang on deploy** | K8s `terminationGracePeriodSeconds`, active socket count | `server.close()` waits on idle keep-alive sockets or kube-proxy hasn't drained yet | Flip `/ready` to 503, sleep 3s, call `server.closeIdleConnections()`, enforce hard exit timer |
+
+### 6.8 Common System Design Numbers to Drop in Node.js Interviews
+
+| Resource / Operation | Ballpark Latency / Footprint | Why It Matters in Interviews |
+|---|---|---|
+| V8 single-process max heap (default) | ~2–4 GB (tunable via `--max-old-space-size`) | Plan horizontal pod scaling instead of giant single-process heaps |
+| Libuv default thread pool | `4` threads (`UV_THREADPOOL_SIZE`, max 1024) | Shared bottleneck across `fs`, `dns.lookup`, `zlib`, async `crypto` |
+| Idle Node HTTP `keepAliveTimeout` | `5,000 ms` (Node default) | Shorter than AWS ALB / Nginx 60s default → intermittent 502s |
+| Stream `highWaterMark` default | `64 KiB` (`fs`), `16 KiB` (generic), `16` (objectMode) | Controls memory budget per active concurrent stream |
+| Worker Thread spawn overhead | ~15–50 ms + tens of MB RSS (new V8 isolate) | Always pool workers (`piscina`); never spawn per HTTP request |
+| `node:crypto` `timingSafeEqual` | O(n) constant-time in byte length | Required for HMAC/webhook/token comparisons to prevent timing leaks |
+| Typical K8s container shutdown budget | `30 s` default grace period | Hard-exit Node at ~20–25 s after flushing pools cleanly |
+
+### 6.9 Quick Pre-Interview Self-Check (Before Any Node.js Round)
+
+- [ ] Can I draw the 6 libuv phases and place `process.nextTick`, Promise microtasks, `setTimeout(0)`, and `setImmediate` accurately?
+- [ ] Can I explain why Node 24 LTS defaults `AsyncLocalStorage` to `AsyncContextFrame` AND still point out user-space context leaks?
+- [ ] Do I know the exact limits of `require(esm)` (no top-level `await`) and native TypeScript type stripping (erasable syntax only, no type-checking)?
+- [ ] Can I write a leak-free `fetch()` with `AbortSignal.timeout` + `res.body?.cancel()` and a `stream.pipeline()` handler from memory?
+- [ ] Can I explain the ALB 502 `keepAliveTimeout` race and Kubernetes graceful `SIGTERM` drain sequence in under 60 seconds?

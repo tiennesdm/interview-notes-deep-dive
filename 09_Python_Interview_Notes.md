@@ -1339,3 +1339,512 @@ async def run_pipeline(
 | Static type errors | `mypy` / `pyright` | `uv run pyright --level error` |
 | Lint + format + async rules | `ruff` | `uv run ruff check --select E,F,I,B,ASYNC,UP .` |
 | Dependency vulnerabilities | `pip-audit` | `uv export --frozen \| pip-audit -r /dev/stdin` |
+
+---
+---
+
+# F. Crack the Interview: 2025–2026 Deep Research Expansion
+
+> **Verified Release Context (2025–2026):** **Python 3.13** (Oct 2024) shipped experimental free-threaded mode (PEP 703), an experimental copy-and-patch JIT, the new PyREPL, improved error messages, and `typing.TypeIs` (PEP 742). **Python 3.14** (Oct 7, 2025) promoted free-threaded Python to **officially supported** (PEP 779, `python3.14t`), shipped **PEP 649/749** deferred annotation evaluation (`annotationlib`), **PEP 734** multiple interpreters in stdlib (`concurrent.interpreters` + `InterpreterPoolExecutor`), **PEP 750** template strings (`t"..."`), **PEP 758** bracketless `except`, and **PEP 784** `compression.zstd`.
+
+---
+
+## F1. 2025–2026 Modern Shifts & Production Gotchas
+
+| Shift / Feature | Version & PEP | What Actually Changed | Production Gotcha Interviewers Test |
+|---|---|---|---|
+| **Free-Threaded Python (No-GIL)** | 3.13 (PEP 703 exp.) → 3.14 (PEP 779 supported) | Separate build (`python3.14t`, `PYTHON_GIL=0`). Replaces the GIL with biased reference counting, mimalloc thread-safe allocator, per-object critical sections, and immortalized objects. Single-threaded overhead dropped to ~5–10% in 3.14. | Importing a C extension that hasn't declared `Py_MOD_GIL_NOT_USED` **silently re-enables the GIL** at runtime with a warning! Check `sys._is_gil_enabled()`. Also, `list.append()` is safe internally, but compound ops (`if k not in d: d[k] += 1`) are **now real data races** requiring `threading.Lock`. |
+| **Experimental Tier-1 JIT** | 3.13 → 3.14 (`PYTHON_JIT=1`) | Copy-and-patch JIT compiling Tier-2 micro-ops (`uops`) to native machine code via LLVM-precompiled stencils. Opt-in on macOS/Windows official binaries; default build only. | **Mutually exclusive with free-threaded builds** in 3.14 (you cannot combine `python3.14t` + JIT). Modest/mixed gains (small speedups on pure-Python hot loops, occasional regressions on I/O-bound web apps) — never pitch it as "replaces C/Rust/NumPy." |
+| **Multiple Interpreters in Stdlib** | 3.14 (PEP 734) | `concurrent.interpreters` + `InterpreterPoolExecutor`: isolated sub-interpreters inside one OS process, each with its **own GIL** (per-interpreter GIL from PEP 684). | Cheaper than `multiprocessing` (no fork memory bloat) and safer than free-threaded shared memory — *except* you can only pass shareable types (immutable primitives, bytes, `memoryview`) across boundaries, and C extensions must support multi-phase init (`PEP 489`). |
+| **Deferred Annotations** | 3.14 (PEP 649 / PEP 749) | Function/class annotations are lazily compiled into `__annotate__` functions instead of evaluated eagerly at definition time. `annotationlib` replaces ad-hoc string parsing. | Replaces most uses of `from __future__ import annotations` (PEP 563). Code inspecting `fn.__annotations__` directly works, but libraries doing custom AST/eval hacks or relying on annotations being strings break if they didn't migrate to `annotationlib.get_annotations()`. |
+| **Type Narrowing: `TypeIs` vs `TypeGuard`** | 3.13 (PEP 742) | `TypeIs[T]` narrows **both** the `if` branch (to `T`) and the `else` branch (excludes `T`, like TypeScript predicates). | `TypeGuard[T]` does **not** narrow the `else` branch, and allows narrowing to a non-subtype. `TypeIs[T]` *requires* `T` to be consistent with the input type (so `mypy`/`pyright` catch impossible checks). |
+| **PEP 695 Generics Syntax** | 3.12+ (standard in 2025–2026) | Native `def first[T](xs: list[T]) -> T:` and `class Box[T]:` + `type Json = dict[str, "Json"]` type alias statements. | `type Alias = ...` is **lazily evaluated** (no forward-ref quotes needed even pre-3.14) and cannot be called like `Alias()` at runtime — it returns a `TypeAliasType` object. |
+| **Template Strings (`t-strings`)** | 3.14 (PEP 750) | `t"SELECT * FROM u WHERE id = {uid}"` returns a `Template` separating static strings from `Interpolation` objects. | Not a `str`! Passing a `t-string` directly to `logger.info()` or `cur.execute()` fails unless the library explicitly accepts `Template` to neutralize SQLi/XSS via parameterization. |
+| **PyREPL & Rich Tracebacks** | 3.13–3.14 | Interactive multiline editing, history search, syntax highlighting, paste mode, colorized tracebacks & CLIs (`unittest`, `argparse`, `json`). | Set `NO_COLOR=1` or `PYTHON_COLORS=0` in CI/log-aggregator pipelines if downstream JSON/regex log parsers choke on ANSI escape sequences. |
+
+### The 2 Classic Python Traps That Still End Senior Interviews
+1. **Mutable Default Argument (evaluated once at `def` time, NOT per call):**
+   ```python
+   # BUG: default list is created once and stored in fn.__defaults__
+   def add_item(x: str, bucket: list[str] = []) -> list[str]:
+       bucket.append(x)
+       return bucket
+
+   # FIX: sentinel None (or unique object() if None is a valid value)
+   _MISSING = object()
+   def add_item(x: str, bucket: list[str] | None = None) -> list[str]:
+       if bucket is None:
+           bucket = []
+       bucket.append(x)
+       return bucket
+   ```
+   **Why it happens:** `def` is an executable statement; default argument expressions are evaluated once when the function object is constructed and bound to `fn.__defaults__` (positional) or `fn.__kwdefaults__` (keyword-only). Dataclasses solved this with `field(default_factory=list)` because they reject bare mutable defaults at class-creation time.
+
+2. **Late-Binding Closure Trap (closures capture the *variable cell*, NOT the value at creation time):**
+   ```python
+   # BUG: all lambdas reference the same cell for `i`, which is 2 after the loop
+   fns = [lambda: i for i in range(3)]
+   [f() for f in fns]  # [2, 2, 2]
+
+   # FIX 1 (bind as default arg): early-binds current value into __defaults__
+   fns = [lambda i=i: i for i in range(3)]  # [0, 1, 2]
+
+   # FIX 2 (explicit factory or functools.partial — preferred for readability)
+   from functools import partial
+   fns = [partial(lambda x: x, i) for i in range(3)]
+   ```
+   **Prod manifestation:** Registering FastAPI/Flask routes, Celery callbacks, or `asyncio.create_task()` lambdas inside a `for` loop — every callback fires with the **last** tenant/user ID!
+
+---
+
+## F2. 10 Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+### Script 1: GIL vs Free-Threaded Python (3.13/3.14)
+- **60-Second Answer:**
+  > "Historically, CPython's GIL ensured only one thread executed Python bytecode at a time because CPython's reference counting and core containers weren't thread-safe. That made `threading` great for I/O-bound work (the GIL is released during syscalls and many C extensions like NumPy) but ineffective for CPU-bound Python. Python 3.13 introduced experimental free-threaded builds under PEP 703, and Python 3.14 promoted them to officially supported under PEP 779 as a separate binary (`python3.14t`). It uses biased reference counting, `mimalloc`, and fine-grained locks, cutting single-threaded overhead to roughly 5–10%. In production, you still watch for C extensions that haven't opted in—they silently re-enable the GIL—and compound operations that are now real race conditions."
+- **3-Minute Deep-Dive Add-On:**
+  > "When choosing concurrency on 3.14: I still default to **`asyncio`** for high-concurrency network I/O (10k+ sockets in one process with minimal RAM). For CPU-bound Python, I weigh three options: **(1) C/Rust extension release** (NumPy, Polars, PyO3) which beats any pure-Python parallelism; **(2) `InterpreterPoolExecutor` (PEP 734)** when I want true multi-core isolation without `multiprocessing`'s fork/pickle overhead and without auditing third-party libraries for thread safety; and **(3) free-threaded `python3.14t`** when threads *must* share large read-heavy in-memory structures without copying (e.g., ML feature caches, serving graphs). Before rolling out `3.14t` in prod, I run our test suite under `PYTHON_GIL=0` with ThreadSanitizer/stress tests, assert `assert not sys._is_gil_enabled()` at startup, verify every wheel publishes `cp314t` binaries, and audit shared `dict`/`list` read-modify-write patterns for explicit locks."
+
+### Script 2: `asyncio` Event Loop Blocking & Production Diagnosis
+- **60-Second Answer:**
+  > "`asyncio` is cooperative single-threaded concurrency: if one coroutine executes blocking CPU work or a sync syscall (like `requests.get()`, `time.sleep()`, or heavy JSON parsing), it starves *every* other request on that event loop. In production, I detect it via event-loop lag metrics (scheduling a tiny heartbeat coroutine and alerting when drift exceeds 50 ms) and `py-spy top --pid <PID>`. To fix it, I replace sync clients with async equivalents (`httpx.AsyncClient`, `asyncpg`), offload unavoidable blocking/CPU calls with `asyncio.to_thread()` or a bounded `ProcessPoolExecutor`/`InterpreterPoolExecutor`, and enforce timeouts via `asyncio.timeout()`."
+- **3-Minute Deep-Dive Add-On:**
+  > "Two subtle traps bite teams at scale: first, **unbounded `asyncio.gather()`**—firing 10,000 outbound calls blows file descriptors and downstream rate limits; I bound concurrency with `asyncio.Semaphore` and prefer **`asyncio.TaskGroup` (3.11+)** for structured concurrency so if one task raises, siblings are cancelled cleanly instead of leaking orphaned tasks. Second, **cancelled-task cleanup**: catching `BaseException` or swallowing `CancelledError` breaks graceful shutdown. Also remember `asyncio.to_thread()` uses the default threadpool (`min(32, cpu_count + 4)`); if a slow dependency saturates those 12 threads, unrelated `to_thread` calls queue behind it—so I isolate slow subsystems onto dedicated `ThreadPoolExecutor`s and monitor queue depth."
+
+### Script 3: Memory Management, Refcounting, Cyclic GC & Leaks
+- **60-Second Answer:**
+  > "CPython uses deterministic **reference counting** as its primary collector—objects are freed immediately when `ob_refcnt` hits zero—paired with a **generational cyclic GC** (generations 0, 1, 2) that breaks reference cycles between container objects. Leaks in Python usually aren't C `malloc` leaks; they're unintended strong references in global caches, closures, class-level lists, or callback registries. I diagnose them with `memray` (which captures both Python and native C allocations into flamegraphs) and `tracemalloc` snapshot diffs."
+- **3-Minute Deep-Dive Add-On:**
+  > "Under **high-fork gunicorn/uWSGI** workloads, Python's GC writes refcount/generation header bits into object headers on every read, destroying Linux **copy-on-write (CoW)** memory pages across workers. Calling `gc.freeze()` after preloading in the master process moves startup objects to a permanent generation so workers stop dirtying shared pages, often cutting RSS by 30–50%. For large data-heavy classes, `__slots__` removes per-instance `__dict__` (~150+ bytes saved per object) and speeds attribute lookup. On 3.14 free-threaded builds, refcounting becomes **biased reference counting** (owner thread updates local count non-atomically; other threads use atomic deferred counts) to avoid cache-line bouncing across CPU cores."
+
+### Script 4: Mutable Defaults, Late Binding & Python's Object/Binding Model
+- **60-Second Answer:**
+  > "Python variables are name bindings to heap objects, not typed memory boxes. Two classic bugs fall straight out of *when* Python evaluates expressions: **mutable default arguments** are evaluated once at `def` time and shared across every call via `fn.__defaults__`, so you default to `None` and allocate inside the body (or `field(default_factory=...)` in dataclasses). **Late-binding closures** capture the *variable cell* rather than its value, so lambdas created in a loop all see the final loop value unless you bind early with `lambda i=i:` or `functools.partial`."
+- **3-Minute Deep-Dive Add-On:**
+  > "When evaluating function calls, also note **argument-passing semantics ("call by object reference" / call by sharing)**: mutating a passed `list` or `dict` in place is visible to the caller, while *rebinding* the local parameter name (`x = new_obj`) is not. With `dataclasses` and `pydantic`, teams also hit the **shared-reference shallow-copy trap**: `copy.copy(cfg)` or `dict.fromkeys(keys, [])` aliases the same inner list across every key! In code review I enforce `ruff` rules `B006` (mutable default arg), `B023` (function definition does not bind loop variable), and `typing.Sequence`/`Mapping` annotations on read-only inputs to signal non-mutation contracts."
+
+### Script 5: Modern Typing (`TypeIs`, PEP 695, `Protocol`, PEP 649 Deferred Annotations)
+- **60-Second Answer:**
+  > "Modern Python typing gives us static safety with minimal boilerplate. PEP 695 introduced `def fn[T](...)` and lazy `type Alias = ...` statements. Python 3.13 added `typing.TypeIs[T]` (PEP 742), which narrows types in *both* the `if` and `else` branches—fixing `TypeGuard`'s asymmetry. Python 3.14 shipped PEP 649 deferred annotation evaluation, so forward references work natively without `from __future__ import annotations`. And for decoupled design, I favor `typing.Protocol` (structural subtyping / static duck typing) over heavy ABC inheritance hierarchies."
+- **3-Minute Deep-Dive Add-On:**
+  > "Where typing *hurts* teams is treating runtime validation and static types as the same thing. `pyright`/`mypy` are erased at runtime—they do **zero** validation of external JSON payloads or Kafka messages. So at system boundaries (API handlers, queue consumers, env vars) I validate with **Pydantic v2** (Rust-backed `pydantic-core`) or `msgspec`, and inside the domain core I pass lightweight immutable `@dataclass(frozen=True, slots=True)` objects typed with `Protocol`s and `NewType`s (e.g., `UserId = NewType('UserId', UUID)`) so you can't accidentally swap `order_id` and `user_id`. In CI I run `pyright --level error` strictly on changed/new modules with a baseline config so legacy code doesn't block adoption."
+
+### Script 6: Generators, Iterators & Memory-Bounded Streaming Pipelines
+- **60-Second Answer:**
+  > "An **iterable** implements `__iter__` (or `__getitem__`) and returns an **iterator**, which implements `__next__` and raises `StopIteration` when exhausted. Generators are functions containing `yield` that compile into resumable state machines, computing one item lazily on demand in O(1) memory instead of materializing an entire list in RAM. For ETL or exporting millions of DB rows, chaining generator expressions lets me stream in constant memory."
+- **3-Minute Deep-Dive Add-On:**
+  > "Production pitfall #1: **single-pass exhaustion**—if you pass a generator to a validator that iterates over it and then to a writer, the writer silently gets zero rows. Never accept an `Iterator` when you need two passes; type inputs as `Sequence` or `Iterable` and document consumption. Pitfall #2: **unclosed resource lifetime**—a generator holding a DB cursor or file handle won't run its `finally:` block until it finishes or is garbage-collected unless wrapped in `contextlib.closing()` or a `with` block inside the consumer. For async streaming (e.g., FastAPI `StreamingResponse` or SSE), `async def gen(): yield chunk` pairs with `async for`, and you must handle `asyncio.CancelledError` / client disconnects to release upstream DB connections immediately."
+
+### Script 7: Decorators, Descriptors & `@property` Internals
+- **60-Second Answer:**
+  > "A decorator is syntactic sugar (`f = dec(f)`) for wrapping a callable to add cross-cutting behavior—logging, retries, caching, auth. Always apply **`@functools.wraps(fn)`** to preserve `__name__`, `__doc__`, `__wrapped__`, and signature metadata (otherwise FastAPI, `pytest`, and `inspect` break). Under the hood, `@property`, `@staticmethod`, `@classmethod`, and plain methods all work via the **descriptor protocol** (`__get__`, `__set__`, `__delete__`)."
+- **3-Minute Deep-Dive Add-On:**
+  > "The classic Senior bug is writing a **stateful decorator** that attaches `cache = {}` without scoping keys or eviction, causing an unbounded memory leak—or forgetting **bounded TTL/LRU** (`@functools.lru_cache(maxsize=1024)`). Even worse: putting `@lru_cache` directly on an **instance method**! `self` becomes part of the cache key, pinning every instance alive forever and leaking memory; use `functools.cached_property` or extract a pure helper function instead. Also remember `@functools.lru_cache` is **not** compatible with `async def` (it caches the coroutine *object*, so the second caller raises `RuntimeError: cannot reuse already awaited coroutine`); use `async-lru` or coalesce in-flight `asyncio.Task`s."
+
+### Script 8: Python Profiling & Optimization Strategy (CPU vs I/O vs Memory)
+- **60-Second Answer:**
+  > "I never optimize blindly—I first classify the bottleneck as **I/O wait, CPU (Python bytecode vs native C), GIL contention, or memory/GC pressure**. In live production, I attach **`py-spy`** (zero-overhead sampling profiler, no restarts needed) to grab a flamegraph and check `--gil`. In dev/CI, I use `cProfile` for deterministic call counts and `memray` for Python + C allocation leaks. Then I apply the highest-leverage fix: algorithm/query fix (10–100x), vectorization/Rust extension (10–50x), concurrency fix, and only last micro-optimizations."
+- **3-Minute Deep-Dive Add-On:**
+  > "Here's a real ordering of wins I cite in interviews: **(1) N+1 DB/HTTP calls** → batching or `selectinload` (often 20x win). **(2) Quadratic Python loops** (`if x in list`) → convert to `set`/`dict` (O(n²) → O(n)). **(3) Serialization overhead** → swap stdlib `json` for `orjson`/`msgspec` (5–10x faster, zero-copy UTF-8 bytes). **(4) Startup/import latency** → `python -X importtime` catches heavy top-level imports (like `pandas`/`boto3` imported on CLI/Lambda cold start) and defers them inside handlers. **(5) Hot numerical loops** → NumPy/Polars or PyO3/Rust. I mention Python 3.14's `PYTHON_JIT=1` as promising for pure-Python hot loops, *not* a substitute for algorithmic or I/O fixes."
+
+### Script 9: Packaging, Reproducible Builds & `uv` / `pyproject.toml` (2025–2026 Standard)
+- **60-Second Answer:**
+  > "In 2025–2026, **`pyproject.toml` + `uv`** has replaced the fragmented `pip` + `virtualenv` + `pip-tools` + `poetry` + `pyenv` stack for most modern teams. `uv` resolves and installs 10–100x faster, manages Python versions (including `3.14t` free-threaded builds), emits a universal cross-platform `uv.lock` with SHA-256 hashes for supply-chain integrity, and integrates cleanly into multi-stage Docker builds using `--frozen --no-dev`."
+- **3-Minute Deep-Dive Add-On:**
+  > "For production containers, I use a 2-stage Dockerfile: stage 1 installs `uv`, copies *only* `pyproject.toml` + `uv.lock` first (maximizing layer cache), runs `uv sync --frozen --no-install-project --no-dev`, then copies source and installs the project. Stage 2 copies only `.venv` into a minimal `python:3.14-slim` or distroless image—non-root user, zero build compilers (`gcc`), shrinking images from ~900 MB to ~120 MB. In CI, I run `ruff check`, `pyright`, `pytest --cov`, and `pip-audit` against the frozen lockfile. Separating **direct dependencies** (`pyproject.toml` with compatible ranges) from **exact pinned hashes** (`uv.lock`) guarantees reproducible builds without version rot."
+
+### Script 10: Exception Groups, `except*`, and Structured Error Handling
+- **60-Second Answer:**
+  > "For normal errors, catch **specific** exceptions at the narrowest scope and raise with `raise DomainError(...) from exc` to preserve the causal chain (`__cause__`). When running concurrent tasks via `asyncio.TaskGroup`, multiple tasks can fail simultaneously, raising an **`ExceptionGroup`**—caught selectively with **`except* ValueError as eg:`**, which splits matching exceptions and automatically re-raises the unhandled ones. Python 3.14 (PEP 758) even cleans up syntax by allowing bracketless multi-exception `except TimeoutError, ConnectionError:`."
+- **3-Minute Deep-Dive Add-On:**
+  > "Three rules I enforce in production Python services: **(1) Never bare `except:`** (it swallows `KeyboardInterrupt`, `SystemExit`, and `asyncio.CancelledError`) and never `except Exception: pass` without structured logging + metric increment. **(2) Separate retriable vs terminal errors** (`TimeoutError`/503 vs 400/validation) with explicit backoff + jitter + retry budget so one failing dependency doesn't cause a retry storm. **(3) Translate infrastructure exceptions at boundaries**—repositories catch `sqlalchemy.exc.IntegrityError` and raise domain `DuplicateEntityError`, keeping FastAPI handlers free of database driver imports."
+
+---
+
+## F3. 6 Interviewer Follow-Up Trap Chains
+
+### Trap Chain 1: Free-Threaded Python (`3.14t`)
+- **Initial Q:** "With Python 3.14 officially supporting free-threaded mode, should we migrate our FastAPI service to `python3.14t` for higher throughput?"
+- **Trap Follow-Up 1:** "Okay, what if it's CPU-bound data processing inside FastAPI endpoints—will threads automatically run across all 8 cores?"
+- **Trap Follow-Up 2:** "We tested it on 1 core and it got *slower*, and on 8 cores it stayed at 100% CPU total. Why?"
+- **Winning Answer:** "Two reasons: **(a)** Single-threaded `3.14t` carries ~5–10% overhead from biased refcounting and locking, so on 1 core or pure I/O workloads it's typically slightly slower—I/O-bound FastAPI already scales via `asyncio` + multi-worker Uvicorn. **(b)** Staying pinned to 100% total CPU across 8 cores means **the GIL was silently re-enabled** at import time because at least one C extension didn't mark itself free-thread-safe (`Py_MOD_GIL_NOT_USED`). I'd log `sys._is_gil_enabled()` at startup, run `python -X gil=0` to spot the offending wheel, and compare `InterpreterPoolExecutor` (PEP 734) or offloading CPU work to a separate worker queue before migrating the web server."
+
+### Trap Chain 2: `asyncio` Concurrency
+- **Initial Q:** "How do you call 50 external APIs concurrently in Python?"
+- **Trap Follow-Up 1:** "You used `asyncio.gather()` with `httpx.AsyncClient`. What happens if call #3 raises a timeout after 10 seconds?"
+- **Trap Follow-Up 2:** "What if call #1..#50 are actually CPU-heavy PDF parses, and you wrapped them in `async def parse_pdf()`?"
+- **Winning Answer:** "With bare `gather(..., return_exceptions=False)`, call #3's exception propagates immediately while the other 49 tasks **keep running orphaned** in the background unless you cancel them—using `asyncio.TaskGroup` fixes this cleanly via structured cancellation (or `return_exceptions=True` if you want partial results). Always gate concurrency with an `asyncio.Semaphore(N)` and a shared `AsyncClient` connection pool. And merely writing `async def` around CPU-bound PDF parsing does **nothing**—it blocks the entire event loop! Offload it to a bounded `ProcessPoolExecutor` (or `InterpreterPoolExecutor` on 3.14) via `loop.run_in_executor()`, not `to_thread()` (since threads still contend on the GIL on default builds)."
+
+### Trap Chain 3: Mutable Default Args & Data Structures
+- **Initial Q:** "Why is `def f(x, cache={}):` a bug?"
+- **Trap Follow-Up 1:** "What if the interviewer *wants* a function-local cache—is `def f(x, cache={}):` actually clever?"
+- **Trap Follow-Up 2:** "Fine, you changed it to `cache: dict | None = None`. What about `dataclass` fields with `tags: list[str] = []` and `dict.fromkeys(['a', 'b'], [])`?"
+- **Winning Answer:** "Using a mutable default as a hidden cache breaks **callers expecting pure defaults**, pollutes the public function signature (`cache` appears as an arg), has no eviction bound (memory leak), and isn't thread-safe under `3.14t`—use `@functools.lru_cache(maxsize=...)` or an explicit private module/class attribute instead. For `dataclass`, Python actually raises `ValueError: mutable default <class 'list'> for field tags is not allowed`—you must use `field(default_factory=list)`. And `dict.fromkeys(['a', 'b'], [])` is a classic aliasing bug: both keys point to the **same** list object; use a dict comprehension `{k: [] for k in keys}`."
+
+### Trap Chain 4: Late-Binding Closures & Callbacks
+- **Initial Q:** "What does `[f() for f in [lambda: i for i in range(3)]]` print and why?"
+- **Trap Follow-Up 1:** "Change the list comprehension to a **generator expression** `(lambda: i for i in range(3))`. What does it print now?"
+- **Trap Follow-Up 2:** "You fixed it with `lambda i=i: i`, and then a teammate wraps that function with a decorator that expects `fn()` with 0 args—does it still work if someone calls `fn(99)` by mistake?"
+- **Winning Answer:** "The list comprehension prints `[2, 2, 2]` because all three lambdas share the same closure cell `i`, which ends at `2`. The **generator expression** prints **`[0, 1, 2]`** if consumed one-by-one (`[f() for f in gen]`) because the generator only advances *between* calls—*but* if you materialize `list(gen)` first and then call them, it's `[2, 2, 2]` again! And yes, `lambda i=i: i` **leaks an extra optional parameter** into the signature so `fn(99)` silently returns `99` instead of raising `TypeError`. The cleanest production fix is a small factory function `def make_fn(val): return lambda: val` or `functools.partial`."
+
+### Trap Chain 5: Decorators & `@lru_cache`
+- **Initial Q:** "How do you cache an expensive method on a service class in Python?"
+- **Trap Follow-Up 1:** "You put `@lru_cache` on `def get_user(self, user_id):`. It works in tests. Why does RSS climb steadily in production?"
+- **Trap Follow-Up 2:** "You switched to `async def get_user(self, user_id):` with `@lru_cache`. What breaks immediately?"
+- **Winning Answer:** "`@lru_cache` on an instance method stores `(self, user_id)` as the dict key, so the cache holds a **strong reference to every `self` instance ever created**, preventing garbage collection (classic prod leak!). If it's per-instance with no args, use `@functools.cached_property`; if it takes args, hoist the cached pure function outside the class or use `weakref`/instance-level cache in `__init__`. On an `async def`, `@lru_cache` caches the **coroutine object**, so the second call raises `RuntimeError: cannot reuse already awaited coroutine`—use `async-lru` or cache the resolved value / coalesce in-flight `asyncio.Task`s with single-flight eviction on failure."
+
+### Trap Chain 6: Memory Leaks & Copy-on-Write
+- **Initial Q:** "Our Django/FastAPI app's memory grows slowly over 48 hours and never drops back to baseline even after traffic stops. How do you debug it?"
+- **Trap Follow-Up 1:** "`gc.collect()` ran and freed 0 objects, yet `ps` still shows 1.8 GB RSS. Does Python have a leak or not?"
+- **Trap Follow-Up 2:** "We run 8 Gunicorn workers preloaded with `--preload`. Why does total RSS jump 4× right after startup even with zero requests?"
+- **Winning Answer:** "First, I attach **`memray`** (or `tracemalloc` diffs across two quiet windows) to separate **true Python object leaks** (growing live objects in caches/closures/callbacks) from **C-extension leaks** (lxml, Pillow, PyTorch) and **allocator fragmentation** (`pymalloc`/glibc arenas don't always return freed pages to the OS via `munmap`). If `gc.collect()` frees 0 objects, either live references remain (check with `objgraph.show_backrefs`) or it's fragmented arenas / C allocations. Under Gunicorn `--preload`, Python's cyclic GC and refcount reads dirty **every shared page's object header**, breaking Linux copy-on-write across all 8 forked workers. Calling **`gc.freeze()`** in the post-fork/master hook right after preloading stops header writes on startup objects and preserves CoW sharing."
+
+---
+
+## F4. Leveling / Bar-Raiser Rubric (Mid vs Senior vs Staff)
+
+| Dimension | Mid-Level (L4) | Senior (L5) | Staff / Bar-Raiser (L6+) |
+|---|---|---|---|
+| **Concurrency & Python 3.13/3.14** | Explains GIL prevents CPU threads; knows `asyncio` vs `threading` vs `multiprocessing`. | Explains free-threaded `3.14t` (PEP 779) tradeoffs, `sys._is_gil_enabled()`, C-extension fallback, `TaskGroup`, `Semaphore`, and blocking-loop diagnosis with `py-spy`. | Frames concurrency as **architecture + cost**: chooses `asyncio` vs `InterpreterPoolExecutor` (PEP 734) vs `3.14t` vs Rust/C offload vs distributed worker queues with concrete p99 latency, memory, and wheel-ecosystem readiness criteria. |
+| **Language Internals & Correctness** | Avoids mutable default args; knows decorators and generators. | Explains `__defaults__`, closure cells, descriptor protocol, `@functools.wraps`, `@lru_cache`-on-`self` leak, CoW + `gc.freeze()`, and PEP 649 deferred annotations. | Designs safe **APIs & guardrails** so teams can't hit footguns: `ruff` rules (`B006`, `B023`, `ASYNC`), immutable dataclasses, `Protocol` boundaries, `TypeIs` narrowing, and typed domain errors. |
+| **Performance & Profiling** | Mentions `cProfile` and "use sets instead of lists." | Classifies I/O vs CPU vs GIL vs RAM first; uses `py-spy`, `memray`, `tracemalloc`, `-X importtime`; knows `orjson`/`msgspec` and N+1 batching. | Connects optimization to **business ROI & SLOs**: quantifies latency/compute savings, prevents premature optimization (won't chase JIT micro-wins over query tuning), builds continuous profiling & regression gates. |
+| **Packaging & Prod Hygiene** | Uses `pip`/`venv` and `requirements.txt`. | Uses `pyproject.toml`, `uv.lock` hashes, multi-stage Docker builds, `ruff` + `pyright` + `pip-audit` in CI. | Standardizes org-wide golden templates, supply-chain attestation, dependency upgrade policy, and zero-downtime Python version rollouts (e.g., 3.12 → 3.14 canary matrix). |
+
+- **Strong Hire Signals:** Distinguishes **what is verified vs assumed** (e.g., checks `sys._is_gil_enabled()` before claiming parallelism), quantifies trade-offs (RAM, p99, single-thread overhead), names real diagnostic tools/flags (`py-spy --gil`, `memray`, `gc.freeze()`, `TaskGroup`), proactively mentions failure modes (unbounded `gather`, C-ext re-enabling GIL, swallowed `CancelledError`).
+- **Instant Reject Signals:** Claims "Python 3.14 removed the GIL by default for everyone," puts `@lru_cache` on `async def` or instance methods without noticing leaks, uses bare `except:`, claims `async def` automatically makes CPU code parallel, optimizes without profiling first, or cannot explain *why* mutable default arguments persist across calls.
+
+---
+
+## F5. Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A Pairs)
+
+1. **Q:** What did Python 3.14 change about free-threaded (no-GIL) Python?
+   **A:** Promoted it from experimental (PEP 703 in 3.13) to **officially supported** (PEP 779) as an alternate build (`python3.14t`). Default build still has the GIL.
+2. **Q:** Single-threaded overhead of free-threaded Python 3.14 vs standard?
+   **A:** Roughly **5–10%** slower (down from ~30–40% in early 3.13), thanks to biased refcounting and specializing interpreter improvements.
+3. **Q:** How do you verify at runtime that the GIL is actually disabled?
+   **A:** `import sys; assert not sys._is_gil_enabled()` (or run with `PYTHON_GIL=0`).
+4. **Q:** Why can importing a third-party package silently kill multi-core scaling on `3.14t`?
+   **A:** Legacy C extensions that don't declare `Py_MOD_GIL_NOT_USED` automatically re-enable the GIL with a runtime warning.
+5. **Q:** Can you enable Python 3.14's experimental JIT (`PYTHON_JIT=1`) on the free-threaded build?
+   **A:** **No** — they are mutually exclusive in 3.14.
+6. **Q:** What does PEP 734 add in Python 3.14?
+   **A:** `concurrent.interpreters` + `InterpreterPoolExecutor` for running isolated sub-interpreters (each with its own GIL) in parallel inside one process.
+7. **Q:** How does PEP 649 (Python 3.14) change type annotations?
+   **A:** Deferred (lazy) evaluation via `__annotate__` functions by default + `annotationlib` — eliminates most needs for `from __future__ import annotations`.
+8. **Q:** Key difference between `TypeIs[T]` (3.13, PEP 742) and `TypeGuard[T]`?
+   **A:** `TypeIs[T]` narrows **both** the `if` and `else` branches and must be consistent with the input type; `TypeGuard[T]` only narrows the `if` branch.
+9. **Q:** What is a `t-string` (PEP 750, Python 3.14)?
+   **A:** `t"..."` returns a `Template` object separating static text from interpolated expressions—built for safe SQL/HTML/shell sanitization libraries.
+10. **Q:** Where are default argument values stored in Python?
+    **A:** In `fn.__defaults__` (positional) and `fn.__kwdefaults__` (keyword-only), evaluated **once** when `def` executes.
+11. **Q:** Why does `[lambda: i for i in range(3)]` return `[2, 2, 2]`?
+    **A:** Closures capture the **variable cell** (`i`), not its value at creation time; all lambdas look up `i` after the loop finishes.
+12. **Q:** Best two fixes for the late-binding closure trap?
+    **A:** Factory function (`def make(v): return lambda: v`) or `functools.partial` (preferred over `lambda i=i:` which leaks an extra arg into the signature).
+13. **Q:** Why is `dict.fromkeys(["a", "b"], [])` a bug?
+    **A:** All keys alias the **exact same list object**; use `{k: [] for k in keys}` instead.
+14. **Q:** What is the difference between `is` and `==`?
+    **A:** `is` checks object identity (`id(a) == id(b)`); `==` checks value equality (`__eq__`). Always use `is None`, never `== None`.
+15. **Q:** Why does `@lru_cache` on an instance method leak memory?
+    **A:** The cache key includes `self`, pinning every instance strongly in the cache dict forever.
+16. **Q:** Why does `@lru_cache` break on `async def`?
+    **A:** It caches the coroutine object; the second caller raises `RuntimeError: cannot reuse already awaited coroutine`.
+17. **Q:** What does `asyncio.TaskGroup` improve over `asyncio.gather()`?
+    **A:** Structured concurrency — if one child task raises, sibling tasks are cancelled automatically and errors surface as an `ExceptionGroup` (`except*`).
+18. **Q:** How do you preserve Linux copy-on-write (CoW) memory in preloaded Gunicorn workers?
+    **A:** Call `gc.freeze()` after preloading in the master process so GC stops mutating object headers on shared startup objects.
+19. **Q:** One command to find which library is slowing down Python cold start?
+    **A:** `python -X importtime -c "import app.main" 2>&1 | sort -k3 -n | tail -20`.
+20. **Q:** Best live production profiler for CPU + GIL contention without restarting the process?
+    **A:** `py-spy` (`py-spy top --pid <PID> --gil` or `py-spy record -o profile.svg --pid <PID> --duration 30`); for memory leaks across Python + C, use `memray`.
+
+---
+
+## F6. Python 2025–2026 Whiteboard & Code-Review Gotchas Cheat Sheet
+
+| Topic | The Classic Bug / Interview Snippet | Exact Fix & Production Reasoning |
+|---|---|---|
+| **Hashability & Dict Keys** | Mutating an object after inserting it as a `dict` key (or overriding `__eq__` without `__hash__`). | Python sets `__hash__ = None` when you define `__eq__` alone. Use `@dataclass(frozen=True)` for value keys so hash never mutates mid-lookup. |
+| **Dict Ordering & Insertion** | Relying on `sorted` order or mutating a `dict` size while iterating (`for k in d: del d[k]`). | Dicts preserve **insertion** order (guaranteed since 3.7), NOT sorted order. Mutating size during iteration raises `RuntimeError` — iterate over `list(d.keys())`. |
+| **Floating-Point Money** | `0.1 + 0.2 == 0.3` → `False` (`0.30000000000000004`). | **Never** store currency in `float`. Use `decimal.Decimal("0.10")` (quantized with `ROUND_HALF_UP`) or integer minor units (`cents: int`). |
+| **`__new__` vs `__init__`** | Trying to modify an immutable subclass (`str`, `tuple`, `int`) inside `__init__`. | `__new__(cls, ...)` **creates** and returns the instance; `__init__(self, ...)` initializes it. Subclassing immutables or implementing singletons requires overriding `__new__`. |
+| **Multiple Inheritance (MRO)** | Calling `Parent.__init__(self)` directly in a diamond hierarchy — runs grandparent `__init__` **twice**! | Always use cooperative `super().__init__(*args, **kwargs)`. Python resolves call order deterministically using **C3 linearization** (`Cls.__mro__`). |
+| **Shallow vs Deep Copy** | `b = a.copy()` on nested `dict`/`list` — mutating `b["tags"].append("x")` corrupts `a`. | `copy.copy` / `dict.copy` only copies the outer container. Use `copy.deepcopy(a)` or prefer immutable tuples/`frozenset`/frozen dataclasses. |
+| **Context Managers (`with`)** | Opening N dynamic files/connections without knowing the count at write time. | Use `contextlib.ExitStack()` (sync) or `contextlib.AsyncExitStack()` (async) to dynamically register and reliably unwind every resource in LIFO order. |
+| **Structural `match`/`case`** | Writing `case STATUS_OK:` thinking it checks equality against a variable. | Bare names are **capture patterns** (always match & overwrite the variable!). Use dotted attribute lookup (`case Status.OK:`) or guard clauses (`case x if x == STATUS_OK:`). |
+| **Integer Identity Caching** | `a = 256; b = 256; a is b` (`True`), `a = 257; b = 257; a is b` (`False` across compilations). | CPython pre-caches small ints `-5..256` and interns some identifier strings. Never rely on `is` for value comparison—only `is None`, `is True`, `is False`. |
+| **Generator `return` Value** | Expecting `return "done"` inside a generator to appear in the `for` loop. | It raises `StopIteration("done")`. Capture it only with `res = yield from subgen()` (or inspecting `exc.value`). |
+| **Boolean Subclass of `int`** | `isinstance(True, int)` is `True`; `{1: "a", True: "b"}` has **1 key** (`{1: "b"}`). | `bool` subclasses `int` (`True == 1`, `hash(True) == hash(1)`). Always check `isinstance(x, bool)` **before** `isinstance(x, int)` in type guards and validators. |
+| **SQLAlchemy 2.0 Async Lazy Load** | Accessing `order.items` inside an `async` FastAPI endpoint after querying `Order`. | Raises **`MissingGreenlet: greenlet_spawn has not been called`**. Always eager-load relationships with `selectinload()` or `joinedload()`, and set `expire_on_commit=False`. |
+| **Pydantic v2 Mutable Defaults** | Passing `items: list[str] = []` in Pydantic v2 `BaseModel`. | Pydantic v2 deep-copies defaults safely, **unlike** plain functions—but `Field(default_factory=list)` is still cleaner, explicit, and matches `dataclass` conventions. |
+| **Datetime Timezones** | Using `datetime.utcnow()` (deprecated in 3.12+) and comparing naive vs aware datetimes. | Always use timezone-aware UTC: **`datetime.now(timezone.utc)`** (or `datetime.UTC` alias in 3.11+). Store UTC in Postgres `TIMESTAMPTZ`; convert only at the UI edge. |
+| **Subprocess Security** | `subprocess.run(f"ls {user_input}", shell=True)` — instant command injection! | Pass an **arg list** with `shell=False` (`subprocess.run(["ls", "--", user_input], check=True, timeout=10, capture_output=True)`). |
+| **Deserialization Security** | `pickle.loads(untrusted_bytes)` or `yaml.load(data)` on external input. | Both allow **arbitrary code execution**. Use `json` / `orjson` / `msgspec` / Protobuf, and `yaml.safe_load()`. |
+| **`pytest` Fixture Scope Trap** | A `session`-scoped fixture holding a mutable DB state or mocked clock across tests. | Keep mutable fixtures `function`-scoped (default). Use `monkeypatch` for env/attr overrides so teardown guarantees zero cross-test pollution. |
+| **Chained Comparisons** | `(a < b) == True` vs `a < b < c` vs `False == False in [False]`. | Chained comparisons expand with logical `and`: `False == False in [False]` means `(False == False) and (False in [False])` → **`True`**! |
+| **WAL / Atomic File Writes** | Writing config/checkpoint directly with `open(path, "w")` — crash leaves truncated file. | Write to a temp file in the **same directory**, `f.flush(); os.fsync(f.fileno())`, then `os.replace(tmp, path)` (POSIX atomic rename). |
+| **Async Task Fire-and-Forget** | `asyncio.create_task(send_email())` without storing the returned `Task` reference. | Python's event loop holds only a **weak reference** to tasks — the task can be **garbage-collected mid-execution**! Keep it in a `background_tasks: set[asyncio.Task]` with `task.add_done_callback(background_tasks.discard)`. |
+
+---
+
+## F7. Python Production Architecture Deep-Dives (Whiteboard Ready)
+
+### Deep-Dive A: FastAPI + Async SQLAlchemy 2.0 Under High Concurrency
+When an async FastAPI service stalls under 500 concurrent users, interviewers look for **five** concrete checks:
+1. **Event-loop blocking:** Any sync driver (`psycopg2`, `requests`, `boto3` inside `async def`) freezes all coroutines on that worker. Fix: swap to `asyncpg` + `httpx.AsyncClient` + `aioboto3`, or declare non-async endpoints as plain `def` (FastAPI automatically runs `def` routes in AnyIO's threadpool).
+2. **DB pool exhaustion:** `pool_size=5, max_overflow=10` × 8 Uvicorn workers = 120 max Postgres connections—hitting `max_connections` causes cascading timeouts. Fix: size `pool_size` per worker explicitly, put **PgBouncer (transaction pooling)** in front of Postgres, and disable prepared statement caching when behind transaction-pooled PgBouncer (`statement_cache_size=0` in `asyncpg`).
+3. **N+1 queries:** Accessing child relations inside a loop triggers 1 + N round-trips. Fix: `select(Order).options(selectinload(Order.items))` + enable SQL query-count assertions in `pytest` for hot list endpoints.
+4. **Long transactions holding locks:** Calling an external Stripe/LLM HTTP API *inside* `async with session.begin():` holds the DB connection and row locks for seconds. Fix: fetch data → commit/release DB connection → call external API → open short new transaction to persist result (with idempotency key / outbox table).
+5. **Graceful shutdown:** On Kubernetes `SIGTERM`, fail readiness probe immediately, drain in-flight requests (`timeout_graceful_shutdown`), cancel background `TaskGroup`s cleanly, and `await engine.dispose()`.
+
+### Deep-Dive B: Celery / Background Worker Production Hygiene
+- **At-least-once delivery is the default** (`task_acks_late=True` + `task_reject_on_worker_lost=True`): every task **must be idempotent** (unique idempotency key in Postgres or Redis `SET NX EX`).
+- **Memory creep in long-lived workers:** Python heap fragmentation and C-library allocations accumulate over days. Fix: configure `--max-tasks-per-child=1000` (or `--max-memory-per-child=512000` KB) so workers recycle cleanly between tasks.
+- **Prefetch starvation:** Default Celery prefetch pulls 4× concurrency tasks onto one worker; one slow 10-minute job blocks 3 fast 50 ms jobs sitting behind it. Fix: `worker_prefetch_multiplier=1` and route slow/heavy tasks to dedicated queues.
+- **Always set timeouts:** Both `soft_time_limit` (raises `SoftTimeLimitExceeded` so you can clean up/checkpoint) and `time_limit` (hard `SIGKILL`).
+
+### Deep-Dive C: Streaming 50 GB File ETL in O(1) Memory
+```python
+from collections.abc import Iterator
+from pathlib import Path
+import orjson  # 5-10x faster than stdlib json
+
+def iter_valid_events(path: Path) -> Iterator[dict]:
+    """Stream NDJSON line-by-line in O(1) memory with clean file closure."""
+    with path.open("rb") as f:
+        for raw_line in f:
+            if not raw_line.strip():
+                continue
+            event = orjson.loads(raw_line)
+            if event.get("status") == "paid":
+                yield event
+
+def write_batches(events: Iterator[dict], batch_size: int = 1000) -> int:
+    batch: list[dict] = []
+    total = 0
+    for ev in events:
+        batch.append(ev)
+        if len(batch) >= batch_size:
+            bulk_insert(batch)  # single multi-row INSERT / COPY
+            total += len(batch)
+            batch.clear()
+    if batch:
+        bulk_insert(batch)
+        total += len(batch)
+    return total
+```
+**Why interviewers love this:** Constant RAM regardless of file size, binary read (`"rb"`) avoids redundant decode before `orjson`, `bulk_insert` eliminates row-by-row DB round-trips, `with` guarantees descriptor release even if the consumer raises mid-stream, and **type annotations** document single-pass `Iterator` consumption.
+
+### Deep-Dive D: Zero-Downtime Python 3.12 → 3.14 Upgrade Playbook
+1. **Static pre-flight:** Run `ruff check --select UP` + `pyright` + scan for removed stdlib modules (PEP 594 "dead batteries" removed in 3.13: `cgi`, `telnetlib`, `imghdr`, `sndhdr`, `aifc`, `audioop`, `chunk`, `crypt`, `mailcap`, `msilib`, `nis`, `nntplib`, `ossaudiodev`, `pipes`, `spwd`, `sunau`, `uu`, `xdrlib`).
+2. **Wheel matrix:** Confirm every compiled dependency publishes `cp314` wheels (and `cp314t` **only** if evaluating free-threaded mode).
+3. **Dual-version CI:** Run full `pytest` + contract tests on both `3.12` and `3.14` in parallel for 2 sprints. Watch for `PEP 649` annotation-inspection breakage and ANSI color codes in CLI parsers (`NO_COLOR=1`).
+4. **Canary rollout:** Deploy 1% → 10% → 50% → 100% of prod pods on **standard GIL `python:3.14-slim`** first; compare p50/p95/p99 latency, RSS, GC pause time, and 5xx rate against baseline.
+5. **Opt-in experiments separately:** Never bundle a Python major bump **with** enabling `PYTHON_JIT=1` or migrating to `python3.14t`—test each behind an isolated canary with an instant rollback tag.
+
+---
+
+## F8. Concurrency & Parallelism Decision Matrix (Python 3.13 / 3.14)
+
+| Workload Profile | Best Choice | GIL Behavior | Memory Overhead | Key Production Gotcha |
+|---|---|---|---|---|
+| **10k+ concurrent HTTP/DB sockets** | `asyncio` + `TaskGroup` + `Semaphore` | Single thread (cooperative) | Very low (~few KB/task) | One blocking sync call (`requests`, `time.sleep`, heavy JSON) freezes *every* request. |
+| **Legacy sync I/O libraries (`boto3`, `psycopg2`)** | `ThreadPoolExecutor` / `asyncio.to_thread()` | Released during OS syscalls | Medium (~MB/thread stack) | Default `to_thread` pool caps at `min(32, cpu+4)`; isolate slow dependencies onto dedicated pools. |
+| **CPU-bound pure Python, shared read-heavy RAM** | Free-threaded **`python3.14t`** (PEP 779) | **No GIL** (unless legacy C-ext loads) | Low (single process heap) | Must verify `not sys._is_gil_enabled()`; compound ops on shared `dict`/`list` require explicit locks; ~5–10% single-thread cost. |
+| **CPU-bound pure Python, isolated tasks (3.14+)** | **`InterpreterPoolExecutor`** (PEP 734) | **1 GIL per sub-interpreter** | Low-Medium (single process) | Only shareable primitives/bytes/`memoryview` cross boundaries; C extensions need `PEP 489` multi-phase init. |
+| **CPU-bound Python, older 3.10–3.13 prod** | `ProcessPoolExecutor` / Celery workers | 1 GIL per OS process | High (full Python RSS × N) | IPC uses `pickle` (slow on large payloads); avoid `fork` after threads/locks start (use `spawn` or `forkserver`). |
+| **Hot numeric / tabular / parsing loops** | NumPy / Polars / `orjson` / PyO3 Rust | Released inside native code | Minimal | Beats pure-Python JIT *and* `3.14t` by 10–100× with lower cloud compute cost. |
+
+### `asyncio.TaskGroup` + `Semaphore` + `timeout` Production Template
+```python
+import asyncio
+import httpx
+
+async def fetch_all(urls: list[str], max_concurrency: int = 10) -> list[dict]:
+    sem = asyncio.Semaphore(max_concurrency)
+    results: list[dict] = []
+
+    async def fetch_one(client: httpx.AsyncClient, url: str) -> None:
+        async with sem:
+            async with asyncio.timeout(3.0):  # per-request deadline
+                resp = await client.get(url)
+                resp.raise_for_status()
+                results.append(resp.json())
+
+    limits = httpx.Limits(max_connections=max_concurrency, max_keepalive_connections=max_concurrency)
+    async with httpx.AsyncClient(limits=limits) as client:
+        async with asyncio.TaskGroup() as tg:
+            for url in urls:
+                tg.create_task(fetch_one(client, url))
+    return results
+```
+*Note: Handle partial-failure tolerance by catching `except* httpx.HTTPError as eg:` or appending errors explicitly inside `fetch_one` if you want best-effort results instead of fail-fast cancellation.*
+
+---
+
+## F9. 10 Interview-Ready Python Building Blocks (Clean & Bug-Free)
+
+### 1. Retry with Exponential Backoff + Full Jitter
+```python
+import random, time
+from collections.abc import Callable
+
+def retry[T](fn: Callable[[], T], attempts: int = 4, base: float = 0.2, cap: float = 5.0) -> T:
+    for i in range(attempts):
+        try:
+            return fn()
+        except (TimeoutError, ConnectionError):
+            if i == attempts - 1:
+                raise
+            # Full jitter prevents thundering herds when downstream recovers
+            sleep_s = random.uniform(0, min(cap, base * (2 ** i)))
+            time.sleep(sleep_s)
+    raise AssertionError("unreachable")
+```
+
+### 2. Thread-Safe Token Bucket Rate Limiter
+```python
+import threading, time
+
+class TokenBucket:
+    def __init__(self, rate_per_sec: float, capacity: float) -> None:
+        self._rate = rate_per_sec
+        self._capacity = capacity
+        self._tokens = capacity
+        self._last = time.monotonic()  # NEVER use time.time() for intervals (NTP jumps!)
+        self._lock = threading.Lock()
+
+    def allow(self, cost: float = 1.0) -> bool:
+        with self._lock:
+            now = time.monotonic()
+            self._tokens = min(self._capacity, self._tokens + (now - self._last) * self._rate)
+            self._last = now
+            if self._tokens >= cost:
+                self._tokens -= cost
+                return True
+            return False
+```
+
+### 3. O(1) LRU Cache Using `OrderedDict`
+```python
+from collections import OrderedDict
+
+class LRUCache[K, V]:
+    def __init__(self, capacity: int) -> None:
+        self._cap = capacity
+        self._data: OrderedDict[K, V] = OrderedDict()
+
+    def get(self, key: K) -> V | None:
+        if key not in self._data:
+            return None
+        self._data.move_to_end(key)
+        return self._data[key]
+
+    def put(self, key: K, value: V) -> None:
+        if key in self._data:
+            self._data.move_to_end(key)
+        self._data[key] = value
+        if len(self._data) > self._cap:
+            self._data.popitem(last=False)
+```
+
+### 4. Safe `TypeIs` Runtime Narrowing (Python 3.13+, PEP 742)
+```python
+from typing import TypeIs
+
+def is_nonempty_str(val: object) -> TypeIs[str]:
+    return isinstance(val, str) and bool(val.strip())
+
+def normalize(val: str | int | None) -> str:
+    if is_nonempty_str(val):
+        return val.strip().lower()  # narrowed to str
+    # val is narrowed to int | None (unlike TypeGuard!)
+    return "empty" if val is None else str(val)
+```
+
+### 5. Lazy `itertools.batched` Streaming Chunk Helper (3.12+)
+```python
+from itertools import batched
+from collections.abc import Iterable
+
+def process_in_chunks[T](items: Iterable[T], size: int = 500) -> int:
+    count = 0
+    for chunk in batched(items, size):  # stdlib, O(size) RAM, tuple chunks
+        bulk_upsert(chunk)
+        count += len(chunk)
+    return count
+```
+
+### 6. Custom Context Manager for DB / Resource Cleanup
+```python
+from contextlib import contextmanager
+from collections.abc import Iterator
+import time
+
+@contextmanager
+def timed_stage(name: str) -> Iterator[None]:
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        print(f"{name} finished in {elapsed_ms:.2f}ms")
+```
+
+### 7. Atomic JSON State File Write (Crash-Safe)
+```python
+import json, os, tempfile
+from pathlib import Path
+
+def atomic_write_json(target: Path, payload: dict) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, target)  # atomic POSIX rename
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+```
+
+### 8. Descriptor Validation Without Repeating `@property` Boilerplate
+```python
+class PositiveFloat:
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._attr = f"_{name}"
+
+    def __get__(self, instance: object, owner: type | None = None) -> float:
+        return getattr(instance, self._attr)
+
+    def __set__(self, instance: object, value: float) -> None:
+        if value <= 0:
+            raise ValueError(f"{self._attr[1:]} must be > 0, got {value}")
+        setattr(instance, self._attr, float(value))
+```
+
+### 9. Safe Deep-Merge Without Mutating Caller Dicts
+```python
+def deep_merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+```
+
+### 10. Structural `Protocol` Boundary (Zero Inheritance Coupling)
+```python
+from typing import Protocol
+
+class EmailSender(Protocol):
+    def send(self, to: str, subject: str, body: str) -> None: ...
+
+def welcome_user(sender: EmailSender, email: str) -> None:
+    sender.send(email, "Welcome", "Your account is ready.")
+```
+*Works with any class (SES, SendGrid, fake test double) implementing `send(...)`—no base-class coupling, full static type checking via `pyright`/`mypy`.*

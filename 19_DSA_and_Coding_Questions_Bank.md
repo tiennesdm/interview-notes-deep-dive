@@ -1843,3 +1843,524 @@ function countBits(n: number): number[] {
 | **Backtracking** | All subsets, permutations, combinations, board | Subsets, Permutations, Combination Sum, N-Queens |
 | **Dynamic Programming** | Min/max/count ways, overlapping subproblems | House Robber, Coin Change, LIS, 0/1 Knapsack, LCS, Edit Distance, Word Break |
 | **Greedy / Bits** | Local optimal reach, circular trip, XOR/popcount | Jump Game I/II, Gas Station, Single Number I/II, Counting Bits |
+
+---
+
+# Crack the Interview: 2025–2026 Deep Research Expansion
+
+> **Why this expansion exists:** Modern 2025–2026 coding loops (FAANG, Stripe, Databricks, Uber, Rippling, Atlassian, Indian tier-1 product companies) increasingly grade **production-quality code, edge-case rigor, verbal clarity, and follow-up adaptation**—not just memorizing one trick. Every problem below includes runnable JavaScript, clear intuition, exact complexity, edge cases, and the follow-up interviewers actually ask.
+
+---
+
+## Expansion Part 1: 10 Additional High-Frequency Solved Problems
+
+### E1. Word Ladder (BFS & Bidirectional BFS)
+- **Difficulty:** Hard | **Pattern:** Shortest Path in Unweighted Graph (BFS)
+- **Intuition:** Every word is a node; two words share an edge if they differ by exactly 1 character. Because all edges have weight `1`, standard BFS guarantees the shortest transformation length. Instead of comparing every pair of words ($O(N^2 \cdot L)$), generate wildcard buckets (`h*t -> ["hot", "hit"]`) or mutate each character `a..z` ($O(N \cdot L \cdot 26)$).
+
+```js
+function ladderLength(beginWord, endWord, wordList) {
+  const dict = new Set(wordList);
+  if (!dict.has(endWord)) return 0;
+
+  // Bidirectional BFS shrinks frontier from O(b^d) to O(b^(d/2))
+  let front = new Set([beginWord]);
+  let back = new Set([endWord]);
+  dict.delete(beginWord);
+  dict.delete(endWord);
+
+  let steps = 1;
+  while (front.size > 0 && back.size > 0) {
+    if (front.size > back.size) [front, back] = [back, front];
+    const nextFront = new Set();
+
+    for (const word of front) {
+      const chars = word.split("");
+      for (let i = 0; i < chars.length; i++) {
+        const orig = chars[i];
+        for (let c = 97; c <= 122; c++) {
+          const ch = String.fromCharCode(c);
+          if (ch === orig) continue;
+          chars[i] = ch;
+          const candidate = chars.join("");
+          if (back.has(candidate)) return steps + 1;
+          if (dict.has(candidate)) {
+            dict.delete(candidate);
+            nextFront.add(candidate);
+          }
+        }
+        chars[i] = orig;
+      }
+    }
+    front = nextFront;
+    steps++;
+  }
+  return 0;
+}
+```
+- **Complexity:** Time $O(N \cdot L^2)$ (string slicing/joining per position); Space $O(N \cdot L)$. Bidirectional BFS typically cuts visited nodes dramatically when branching factor is large.
+- **Edge Cases:** `endWord` not in `wordList` (return `0`); `beginWord === endWord` (clarify whether `0` or `1`); single-letter words; disconnected graph.
+- **Follow-Up:** **Word Ladder II** (return *all* shortest paths): build a shortest-path DAG via level-by-level BFS, then DFS/backtrack from `beginWord` to `endWord`. Do NOT mark words visited until the entire BFS level finishes.
+
+### E2. Task Scheduler (Cooldown `n`)
+- **Difficulty:** Medium | **Pattern:** Greedy Math / Max-Heap Simulation
+- **Intuition:** The most frequent task(s) dictate the minimum frame layout. If max frequency is `maxFreq` and `maxCount` tasks tie for `maxFreq`, we form `(maxFreq - 1)` full chunks of width `(n + 1)` followed by the final tail of `maxCount` tasks. If remaining tasks overflow the idle slots, no idle time is needed at all—the answer is simply `tasks.length`.
+
+```js
+function leastInterval(tasks, n) {
+  if (n === 0) return tasks.length;
+  const freq = new Array(26).fill(0);
+  for (const t of tasks) freq[t.charCodeAt(0) - 65]++;
+
+  let maxFreq = 0;
+  let maxCount = 0;
+  for (const f of freq) {
+    if (f > maxFreq) {
+      maxFreq = f;
+      maxCount = 1;
+    } else if (f === maxFreq) {
+      maxCount++;
+    }
+  }
+
+  const minFrames = (maxFreq - 1) * (n + 1) + maxCount;
+  return Math.max(tasks.length, minFrames);
+}
+```
+- **Complexity:** Time $O(T)$ where $T = \text{tasks.length}$; Space $O(1)$ (26-slot array).
+- **Edge Cases:** `n === 0`; all tasks identical (`["A","A","A"], n=2 -> 7`); all tasks distinct (`["A","B","C"], n=2 -> 3`); multiple tasks tied for `maxFreq`.
+- **Follow-Up:** If the interviewer asks for the **actual execution order**, switch to a Max-Heap + cooldown queue `[remainingFreq, availableTime]`. If tasks must stay in their **original order**, use a `lastSeen` map and advance a `time` counter: `time = Math.max(time + 1, lastSeen.get(t) + n + 1)`.
+
+### E3. Binary Tree Maximum Path Sum (with Path Reconstruction)
+- **Difficulty:** Hard | **Pattern:** Post-Order Tree DFS (Return vs. Global Best)
+- **Intuition:** A path can bend *at most once* at its highest node (the LCA of its two endpoints). So each node computes two distinct quantities: (1) **best downward gain** it can offer its parent (must choose at most one child, clamped at `0` so negative subtrees are dropped), and (2) **best arch path** passing through itself (`left + node.val + right`), which updates the global maximum.
+
+```js
+function maxPathSum(root) {
+  let best = -Infinity;
+
+  function dfs(node) {
+    if (!node) return 0;
+    const leftGain = Math.max(0, dfs(node.left));
+    const rightGain = Math.max(0, dfs(node.right));
+
+    // Path bending at current node (cannot be extended upward)
+    best = Math.max(best, node.val + leftGain + rightGain);
+
+    // Best single-branch path upward to parent
+    return node.val + Math.max(leftGain, rightGain);
+  }
+
+  dfs(root);
+  return best;
+}
+
+// Follow-up helper: return the actual node values along the max path
+function maxPathWithNodes(root) {
+  let bestSum = -Infinity;
+  let bestPath = [];
+
+  function dfs(node) {
+    if (!node) return { sum: 0, path: [] };
+    const L = dfs(node.left);
+    const R = dfs(node.right);
+    const left = L.sum > 0 ? L : { sum: 0, path: [] };
+    const right = R.sum > 0 ? R : { sum: 0, path: [] };
+
+    const archSum = node.val + left.sum + right.sum;
+    if (archSum > bestSum) {
+      bestSum = archSum;
+      bestPath = [...left.path.slice().reverse(), node.val, ...right.path];
+    }
+
+    const pick = left.sum >= right.sum ? left : right;
+    return { sum: node.val + pick.sum, path: [node.val, ...pick.path] };
+  }
+
+  dfs(root);
+  return { bestSum, bestPath };
+}
+```
+- **Complexity:** `maxPathSum`: Time $O(N)$, Space $O(H)$ recursion stack ($O(N)$ worst-case skewed tree).
+- **Edge Cases:** All-negative tree (`[-3]` must return `-3`, NOT `0`—always init `best = -Infinity`); single node; deeply skewed tree (mention iterative post-order stack to prevent stack overflow).
+- **Follow-Up:** Same template solves **Diameter of Binary Tree**, **Longest Univalue Path**, and **House Robber III**.
+
+### E4. Serialize N-ary Tree & Trie Autocomplete (Top-K Ranked)
+- **Difficulty:** Hard | **Pattern:** Preorder Serialization + Trie with Cached Top-K
+- **Intuition:** For N-ary tree serialization, store `val` followed by `childCount` (no sentinel collisions with negative numbers or arbitrary strings). For autocomplete, each Trie node maintains a `topK` list of highest-frequency words sharing that prefix so lookups run in $O(L)$ instead of scanning the entire subtree on every keystroke.
+
+```js
+// Part A: N-ary Tree Serialize / Deserialize (length-prefixed tokens)
+function serializeNary(root) {
+  if (!root) return "";
+  const out = [];
+  function encode(node) {
+    out.push(String(node.val), String(node.children.length));
+    for (const child of node.children) encode(child);
+  }
+  encode(root);
+  return out.join(",");
+}
+
+function deserializeNary(data) {
+  if (!data) return null;
+  const tokens = data.split(",");
+  let idx = 0;
+  function decode() {
+    const val = Number(tokens[idx++]);
+    const count = Number(tokens[idx++]);
+    const node = { val, children: [] };
+    for (let i = 0; i < count; i++) node.children.push(decode());
+    return node;
+  }
+  return decode();
+}
+
+// Part B: Trie Autocomplete with Top-K Frequency Cache
+class AutocompleteTrie {
+  constructor(k = 5) {
+    this.k = k;
+    this.counts = new Map();
+    this.root = { children: new Map(), top: [] };
+  }
+
+  insert(word, weight = 1) {
+    const nextCount = (this.counts.get(word) || 0) + weight;
+    this.counts.set(word, nextCount);
+
+    let node = this.root;
+    for (const ch of word) {
+      if (!node.children.has(ch)) {
+        node.children.set(ch, { children: new Map(), top: [] });
+      }
+      node = node.children.get(ch);
+      this._updateTop(node, word);
+    }
+  }
+
+  _updateTop(node, word) {
+    if (!node.top.includes(word)) node.top.push(word);
+    node.top.sort((a, b) => {
+      const diff = this.counts.get(b) - this.counts.get(a);
+      return diff !== 0 ? diff : a.localeCompare(b);
+    });
+    if (node.top.length > this.k) node.top.length = this.k;
+  }
+
+  suggest(prefix) {
+    let node = this.root;
+    for (const ch of prefix) {
+      if (!node.children.has(ch)) return [];
+      node = node.children.get(ch);
+    }
+    return [...node.top];
+  }
+}
+```
+- **Complexity:** `insert`: $O(L \cdot K \log K)$ (with small fixed $K$, e.g. `5`, practically $O(L)$); `suggest`: $O(L)$. N-ary serialize/deserialize: Time $O(N)$, Space $O(N)$.
+- **Edge Cases:** Empty prefix / unknown prefix; tie-breaking lexicographically; updating frequency of an existing word; `root === null` in serialization.
+- **Follow-Up:** For very large dictionaries on disk/memory, discuss **compressed Trie (Radix tree)** to collapse single-child chains, and **fuzzy matching** via Levenshtein edit distance $\le 1$ during DFS.
+
+### E5. Median Maintenance (`MedianFinder` — Complete Runnable JS)
+- **Difficulty:** Hard | **Pattern:** Two Heaps (Max-Heap lower half + Min-Heap upper half)
+- **Intuition:** JavaScript has no built-in heap, so interviewers expect you to write a clean ~30-line reusable `Heap` parameterized by a comparator. Keep two invariants: (1) every element in `low` (Max-Heap) $\le$ every element in `high` (Min-Heap), and (2) `low.size === high.size` or `low.size === high.size + 1`.
+
+```js
+class Heap {
+  constructor(cmp) {
+    this.data = [];
+    this.cmp = cmp; // returns true if a should be above b
+  }
+  get size() { return this.data.length; }
+  peek() { return this.data[0]; }
+  push(val) {
+    this.data.push(val);
+    this._siftUp(this.data.length - 1);
+  }
+  pop() {
+    if (this.data.length === 0) return undefined;
+    const top = this.data[0];
+    const last = this.data.pop();
+    if (this.data.length > 0) {
+      this.data[0] = last;
+      this._siftDown(0);
+    }
+    return top;
+  }
+  _siftUp(i) {
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.cmp(this.data[p], this.data[i])) break;
+      [this.data[p], this.data[i]] = [this.data[i], this.data[p]];
+      i = p;
+    }
+  }
+  _siftDown(i) {
+    const n = this.data.length;
+    while (true) {
+      let best = i;
+      const l = i * 2 + 1;
+      const r = i * 2 + 2;
+      if (l < n && this.cmp(this.data[l], this.data[best])) best = l;
+      if (r < n && this.cmp(this.data[r], this.data[best])) best = r;
+      if (best === i) break;
+      [this.data[i], this.data[best]] = [this.data[best], this.data[i]];
+      i = best;
+    }
+  }
+}
+
+class MedianFinder {
+  constructor() {
+    this.low = new Heap((a, b) => a > b);  // max-heap
+    this.high = new Heap((a, b) => a < b); // min-heap
+  }
+  addNum(num) {
+    this.low.push(num);
+    this.high.push(this.low.pop());
+    if (this.high.size > this.low.size) {
+      this.low.push(this.high.pop());
+    }
+  }
+  findMedian() {
+    if (this.low.size === 0) return null;
+    if (this.low.size > this.high.size) return this.low.peek();
+    return (this.low.peek() + this.high.peek()) / 2;
+  }
+}
+```
+- **Complexity:** `addNum`: $O(\log N)$; `findMedian`: $O(1)$; Space: $O(N)$.
+- **Edge Cases:** Calling `findMedian()` on empty stream; negative numbers and duplicates; odd vs. even stream length.
+- **Follow-Up:** If all numbers lie in `[0, 100]`, replace heaps with a **101-bucket frequency array** ($O(1)$ insert, $O(100)=O(1)$ median). For **Sliding Window Median (LeetCode 480)**, add a `Map<num, delayedDeleteCount>` and logically track `lowSize`/`highSize` while pruning tops lazily.
+
+### E6. Subarray Product Less Than K
+- **Difficulty:** Medium | **Pattern:** Variable-Size Sliding Window (Count Subarrays)
+- **Intuition:** Because all elements are positive integers, multiplying expands the product monotonically and dividing shrinks it monotonically. For each right pointer `r`, once `prod < k`, every suffix `[l..r], [l+1..r], ..., [r..r]` is valid—contributing exactly `(r - l + 1)` new subarrays.
+
+```js
+function numSubarrayProductLessThanK(nums, k) {
+  if (k <= 1) return 0; // positive ints have product >= 1
+  let prod = 1;
+  let left = 0;
+  let count = 0;
+
+  for (let right = 0; right < nums.length; right++) {
+    prod *= nums[right];
+    while (prod >= k && left <= right) {
+      prod /= nums[left++];
+    }
+    count += right - left + 1;
+  }
+  return count;
+}
+```
+- **Complexity:** Time $O(N)$ (each index visited at most twice); Space $O(1)$.
+- **Edge Cases:** `k <= 1` (must return `0` immediately—avoid infinite loop when `nums[i] >= 1`!); `nums` containing `1`s; floating-point safety (exact integer division since `nums[left]` was multiplied in; if worried about overflow with huge products, use `log` prefix sums + binary search).
+- **Follow-Up:** If **zeros or negative numbers** are allowed, sliding window breaks! You must track prefix products reset at `0`, or split by zeros.
+
+### E7. Candy (Two-Pass Greedy)
+- **Difficulty:** Hard | **Pattern:** Greedy Two-Pass (Left-to-Right + Right-to-Left)
+- **Intuition:** A child's candy count depends on both neighbors simultaneously, which is hard in one pass. Decouple the two constraints: Pass 1 enforces `ratings[i] > ratings[i-1] => candy[i] = candy[i-1] + 1`; Pass 2 enforces `ratings[i] > ratings[i+1] => candy[i] = Math.max(candy[i], candy[i+1] + 1)`. Taking `Math.max` preserves Pass 1's guarantee.
+
+```js
+function candy(ratings) {
+  const n = ratings.length;
+  if (n === 0) return 0;
+  const candies = new Array(n).fill(1);
+
+  for (let i = 1; i < n; i++) {
+    if (ratings[i] > ratings[i - 1]) {
+      candies[i] = candies[i - 1] + 1;
+    }
+  }
+  for (let i = n - 2; i >= 0; i--) {
+    if (ratings[i] > ratings[i + 1]) {
+      candies[i] = Math.max(candies[i], candies[i + 1] + 1);
+    }
+  }
+  return candies.reduce((sum, c) => sum + c, 0);
+}
+```
+- **Complexity:** Time $O(N)$; Space $O(N)$.
+- **Edge Cases:** Equal adjacent ratings (`[1, 2, 2] -> 4`, NOT `5`—strictly higher rating only); strictly decreasing array `[5, 4, 3, 2, 1]`; single child `[42] -> 1`.
+- **Follow-Up:** Achieve **$O(1)$ space** by tracking ascending/descending mountain slope lengths (`up`, `down`, `peak`) in a single pass and summing triangular numbers.
+
+### E8. Burst Balloons (Interval DP)
+- **Difficulty:** Hard | **Pattern:** Interval DP (Reverse Thinking: Last Action)
+- **Intuition:** Picking which balloon to burst *first* mutates neighbor adjacency and ruins subproblem independence. Flip it: pick which balloon `k` in open interval `(l, r)` to burst **last**. When `k` bursts last, its neighbors are guaranteed to be `arr[l]` and `arr[r]`, and the left `(l, k)` and right `(k, r)` subproblems are completely independent.
+
+```js
+function maxCoins(nums) {
+  const arr = [1, ...nums.filter((v) => v > 0), 1];
+  const n = arr.length;
+  const dp = Array.from({ length: n }, () => new Int32Array(n));
+
+  // len is distance between left and right boundary (r - l >= 2)
+  for (let len = 2; len < n; len++) {
+    for (let l = 0; l + len < n; l++) {
+      const r = l + len;
+      let best = 0;
+      for (let k = l + 1; k < r; k++) {
+        const coins = arr[l] * arr[k] * arr[r] + dp[l][k] + dp[k][r];
+        if (coins > best) best = coins;
+      }
+      dp[l][r] = best;
+    }
+  }
+  return dp[0][n - 1];
+}
+```
+- **Complexity:** Time $O(N^3)$; Space $O(N^2)$.
+- **Edge Cases:** Empty `nums`; zeros inside `nums` (filtering out `0`s is valid and avoids wasted work because bursting a `0` yields `0` coins); single element `[5] -> 5`.
+- **Follow-Up:** Same "last split / pivot `k`" Interval DP pattern solves **Matrix Chain Multiplication**, **Minimum Cost to Cut a Stick**, and **Strange Printer**.
+
+### E9. Partition Equal Subset Sum (0/1 Knapsack + BigInt Bitset)
+- **Difficulty:** Medium | **Pattern:** 0/1 Knapsack Boolean DP
+- **Intuition:** If total sum is odd, equal partition is impossible. Otherwise, check whether any subset sums to `target = sum / 2`. Iterate `s` **backward** from `target` down to `num` in 1D DP so each number is used at most once. The `BigInt` bitmask trick compresses all reachable sums into a single integer shift.
+
+```js
+// Standard 1D DP (best to present first in interviews)
+function canPartition(nums) {
+  const total = nums.reduce((a, b) => a + b, 0);
+  if (total & 1) return false;
+  const target = total >> 1;
+
+  const dp = new Uint8Array(target + 1);
+  dp[0] = 1;
+
+  for (const num of nums) {
+    if (num > target) return false; // optimization for positive nums
+    for (let s = target; s >= num; s--) {
+      if (dp[s - num]) dp[s] = 1;
+    }
+    if (dp[target]) return true;
+  }
+  return dp[target] === 1;
+}
+
+// Bonus: O(N * target / W) word-parallel BigInt bitset
+function canPartitionBitset(nums) {
+  const total = nums.reduce((a, b) => a + b, 0);
+  if (total & 1) return false;
+  const target = total >> 1;
+  let bits = 1n; // bit i is 1 iff sum i is reachable
+  for (const num of nums) {
+    bits |= bits << BigInt(num);
+  }
+  return ((bits >> BigInt(target)) & 1n) === 1n;
+}
+```
+- **Complexity:** Standard 1D DP: Time $O(N \cdot \text{target})$, Space $O(\text{target})$.
+- **Edge Cases:** Odd total sum; single element; element larger than `target`; negative numbers (if allowed, shift sums or use `Set`).
+- **Follow-Up:** **Partition to K Equal Sum Subsets** (LeetCode 698) uses backtracking with bucket pruning (`if (buckets[i] === 0) break;`), sorting descending first.
+
+### E10. Network Delay Time (Dijkstra's Shortest Path)
+- **Difficulty:** Medium | **Pattern:** Weighted Directed Graph (Non-Negative Weights)
+- **Intuition:** Signal arrives at all nodes simultaneously after the *maximum* shortest-path distance from source `k`. Run Dijkstra with a min-heap (reusing the `Heap` class from E5). Always skip stale entries (`if (d > dist[u]) continue`) instead of implementing decrease-key.
+
+```js
+function networkDelayTime(times, n, k) {
+  const adj = Array.from({ length: n + 1 }, () => []);
+  for (const [u, v, w] of times) adj[u].push([v, w]);
+
+  const dist = new Float64Array(n + 1).fill(Infinity);
+  dist[k] = 0;
+
+  // Heap entries: [distance, node]
+  const pq = new Heap((a, b) => a[0] < b[0]);
+  pq.push([0, k]);
+
+  while (pq.size > 0) {
+    const [d, u] = pq.pop();
+    if (d > dist[u]) continue; // skip stale queue entry
+
+    for (const [v, w] of adj[u]) {
+      const nd = d + w;
+      if (nd < dist[v]) {
+        dist[v] = nd;
+        pq.push([nd, v]);
+      }
+    }
+  }
+
+  let maxTime = 0;
+  for (let i = 1; i <= n; i++) {
+    if (dist[i] === Infinity) return -1;
+    if (dist[i] > maxTime) maxTime = dist[i];
+  }
+  return maxTime;
+}
+```
+- **Complexity:** Time $O((V + E) \log V)$; Space $O(V + E)$.
+- **Edge Cases:** Unreachable node (return `-1`); duplicate/parallel edges with different weights; zero-weight edges (still valid for Dijkstra); `n === 1`.
+- **Follow-Up:** What if edge weights can be **negative**? Use **Bellman-Ford** ($O(V \cdot E)$) to relax all edges `V-1` times (and 1 extra pass to detect negative cycles). What if there's an **at-most-K-stops** constraint? Use modified Bellman-Ford (copy `prevDist`) or state-expanded Dijkstra `(node, stops)`.
+
+---
+
+## Expansion Part 2: How Interviewers Actually Grade Live Coding
+
+Most companies score every 45–60 minute coding round across **5 axes** (each 1–4: Strong No Hire / No Hire / Hire / Strong Hire).
+
+| Grading Axis | Strong Hire (4/4) Behavior | No Hire (1–2/4) Behavior |
+| :--- | :--- | :--- |
+| **1. Communication & Clarity** | Restates constraints, checks edge cases *before* coding, narrates trade-offs concisely ("I'll use a Map for O(1) lookup, trading O(n) space"). Asks targeted questions. | Silent for 5+ minutes, dives into code blindly, talks in circles without checking if interviewer is aligned. |
+| **2. Problem Solving & Optimization** | Identifies brute force in 60s, spots bottleneck, derives optimal pattern cleanly. Incorporates hints immediately and builds on them. | Jumps straight to wrong pattern, freezes when brute force hits TLE, fights or ignores interviewer hints. |
+| **3. Clean Modularity & Code Quality** | Flat, idiomatic code with descriptive variable names, small helpers (`_siftUp`, `isValid`), zero dead code or magic numbers. | 120-line monolithic function, single-letter variables (`a, b, c, t`), off-by-one spaghetti, inconsistent return types. |
+| **4. Edge Cases & Defensive Thinking** | Proactively calls out empty input, duplicates, negatives, integer bounds, cycles, unreachable nodes *before* being prompted. | Needs interviewer to point out `k <= 1`, all-negative max-sum, or `null` root after claiming "I'm done." |
+| **5. Testing & Debugging** | Dry-runs 1 normal + 1 tricky edge case line-by-line tracking variable state in a small table; catches own bug before interviewer speaks. | Says "looks good to me" with zero trace, or guesses fixes randomly without reproducing the failing input. |
+
+> **Reality check:** A working optimal solution with **zero tests and silent coding** often gets a **Weak Hire / Lean No Hire**, whereas a slightly slower solution with crisp communication, clean helpers, and a bug caught during self-tracing often gets **Hire / Strong Hire**.
+
+---
+
+## Expansion Part 3: 10 Verbatim "Think-Aloud Scripts" & Rescue Moves
+
+Use these exact scripts naturally—don't memorize them robotically; internalize the *structure* (acknowledge → bound → pivot).
+
+1. **First 90 seconds (Clarify before coding):**
+   > *"Let me make sure I understand the contract: input is [X], output is [Y]. Can it be empty, contain duplicates or negatives, and should I mutate the input or return a new copy? Also, what rough input size should I optimize for?"*
+2. **Pitching brute force intentionally (no shame!):**
+   > *"To anchor correctness, the naive approach checks every pair/path in $O(N^2)$. The repeated work is [X]. If we maintain a [Map / Heap / Sliding Window], we can eliminate that inner scan and drop to $O(N)$ or $O(N \log N)$. Let me confirm that sounds good before coding."*
+3. **Stuck silently for 2 minutes (Anti-freeze reset):**
+   > *"Let me step back and re-read the constraint I haven't used yet—it says [sorted / positive / acyclic / bounded K]. Usually that signals [Binary Search / Sliding Window / Topo Sort / DP]. Let me trace a tiny 3-element example to see the invariant."*
+4. **Brute force hits TLE (Systematic bottleneck hunting):**
+   > *"My inner loop is recomputing [subarray sum / next greater / shortest path] from scratch. Can I trade $O(N)$ space to cache that state, or keep a monotonic structure so each element enters and leaves once?"*
+5. **Interviewer drops a hint (Convert hint into signal):**
+   > *"Good catch—if we look at it from the reverse direction (or sort by end time), then [state transition] becomes independent. Let me verify that on `[example]` and update the invariant."*
+6. **Caught a bug mid-implementation (Stay calm, show ownership):**
+   > *"Wait—I just noticed if `nums` has all negative numbers, initializing `best = 0` returns the wrong answer. Initializing `best = -Infinity` fixes that cleanly."*
+7. **Dry-running your code (Proactive trace script):**
+   > *"Let me dry-run this with a small normal case `[...]`, then an edge case `[empty / single / duplicates]`. Tracking `left`, `right`, and `best` step by step: iteration 1..."*
+8. **Out of time with 5 minutes left (Clean landing):**
+   > *"I want to make sure we finish with working logic. I'll write out the core loop cleanly and stub the standard `Heap` helper, then explicitly note its $O(\log N)$ contract and walk through complexity and edge cases."*
+9. **Asked to compare two approaches (Trade-off framing):**
+   > *"Approach A gives $O(1)$ extra space but mutates input and takes $O(N \log N)$. Approach B uses $O(N)$ space for a strict $O(N)$ single pass and stays read-only. For a hot production path with immutable data, I'd pick B."*
+10. **Handling a follow-up you've never seen before:**
+    > *"That changes our assumption that [weights are non-negative / data fits in RAM]. The old structure breaks because [exact reason]. The simplest structure that restores that invariant is [Bellman-Ford / external merge sort / lazy-delete heap]. Let's walk through that."*
+
+---
+
+## Expansion Part 4: Night-Before-Interview Rapid-Fire Pattern Flashcards
+
+| # | Problem Trigger / Clue | Reach For Pattern | Target Time / Space |
+| :- | :--- | :--- | :--- |
+| 1 | Shortest path in unweighted graph / min transforms | BFS (or Bidirectional BFS) | $O(V + E)$ / $O(V)$ |
+| 2 | Shortest path with non-negative edge weights | Dijkstra (Min-Heap + stale skip) | $O((V+E)\log V)$ / $O(V+E)$ |
+| 3 | Shortest path with negative weights or cycle check | Bellman-Ford | $O(V \cdot E)$ / $O(V)$ |
+| 4 | Task dependencies / build order / cycle in DAG | Kahn's Topological Sort (BFS indegree) | $O(V + E)$ / $O(V + E)$ |
+| 5 | Dynamic connectivity / redundant edge / components | Union-Find (DSU w/ path compression + rank) | $O(\alpha(N))$ amortized / $O(N)$ |
+| 6 | Contiguous subarray, all positives, target sum/prod | Sliding Window (two pointers) | $O(N)$ / $O(1)$ |
+| 7 | Contiguous subarray, **negatives allowed**, sum `= k` | Prefix Sum + HashMap (`freq`) | $O(N)$ / $O(N)$ |
+| 8 | Next greater/smaller element, histogram, rain span | Monotonic Stack | $O(N)$ / $O(N)$ |
+| 9 | Sliding window max / min over fixed size `k` | Monotonic Deque (store indices) | $O(N)$ / $O(k)$ |
+| 10 | "Minimize the maximum" / "can feasible `x` work?" | Binary Search on Answer | $O(N \log R)$ / $O(1)$ |
+| 11 | Streaming median / running balance of two halves | Two Heaps (Max low + Min high) | $O(\log N)$ push, $O(1)$ query |
+| 12 | Top-K frequent / K closest / K smallest | Min-Heap of size `K` or Quickselect | $O(N \log K)$ / $O(N)$ avg |
+| 13 | Prefix lookup, autocomplete, dictionary pruning | Trie (Prefix Tree) | $O(L)$ per op |
+| 14 | Tree path bending at most once (max sum / diameter) | Post-order DFS (return branch, track arch) | $O(N)$ / $O(H)$ |
+| 15 | Subsets / permutations / combinations / exact board | Backtracking (choose → explore → unchoose) | $O(2^N)$ or $O(N!)$ |
+| 16 | "Each item used at most once, reach target sum" | 0/1 Knapsack 1D DP (**iterate backward**) | $O(N \cdot W)$ / $O(W)$ |
+| 17 | "Unlimited copies of each item, min coins / ways" | Unbounded Knapsack (**iterate forward**) | $O(N \cdot W)$ / $O(W)$ |
+| 18 | Burst/cut/merge adjacent items where order changes neighbors | Interval DP (pick **last** item `k` in `(l, r)`) | $O(N^3)$ / $O(N^2)$ |
+| 19 | Two-sided neighbor constraints (ratings, candy) | Two-Pass Greedy (L→R, then R→L with `max`) | $O(N)$ / $O(N)$ |
+| 20 | Find unique element when others appear 2x / 3x | XOR cancellation / bit-count mod 3 | $O(N)$ / $O(1)$ |

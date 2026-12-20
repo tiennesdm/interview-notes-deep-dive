@@ -1277,3 +1277,492 @@ toolbar.addEventListener("keydown", (e) => {
 | **"Putting `novalidate` on `<form>` disables JS validation APIs."** | False — `novalidate` only suppresses the browser's *native UI popup bubbles*. `el.validity`, `el.checkValidity()`, and `form.checkValidity()` still work identically! |
 | **"`<br>` should be used for vertical spacing between paragraphs."** | False — screen readers often announce repeated `<br>` breaks awkwardly. Use `<p>` + CSS `margin-block` / `gap`. |
 | **"Hidden `aria-label` overrides visible button text nicely for extra keywords."** | Anti-pattern! Violates **WCAG 2.5.3 (Label in Name)** — voice-control users (Dragon/Voice Control) who say the visible text can't activate the button if `aria-label` doesn't contain that exact visible phrase! |
+
+
+---
+
+# Crack the Interview: 2025–2026 Deep Research Expansion
+
+> **How to use this section:** The notes above teach you the *specification*. This expansion trains you to **win the room** in 2025–2026 Frontend / Staff UI interviews—covering newly Baseline web platform primitives, verbatim spoken scripts, multi-turn trap chains, leveling rubrics, and night-before flashcards.
+
+---
+
+## 1. 2025–2026 Modern HTML Standards & Browser Support Gotchas
+
+### 1.1 Feature Matrix (Status as of 2025–2026)
+
+| Feature | Key Primitives | Baseline / Engine Status | Production Gotcha Interviewers Test |
+| :--- | :--- | :--- | :--- |
+| **Popover API** | `popover="auto\|manual\|hint"`, `popovertarget`, `popovertargetaction`, `::backdrop`, `:popover-open` | **Baseline Newly Available** (Jan 2025 across Chrome, Edge, Firefox, Safari) | **Non-modal by default**: does *not* make the rest of the page `inert` or trap focus. `popover="auto"` gives light-dismiss + single-stack mutual exclusion; `manual` does not. Note: `popover="hint"` (tooltip hover/focus separation) has narrower support than `auto`/`manual`—always check support or feature-detect. |
+| **`<dialog>` Top Layer & `closedby`** | `showModal()`, `show()`, `close()`, `requestClose()`, `::backdrop`, `closedby="any\|closerequest\|none"` | `<dialog>` **Baseline Widely Available**. `closedby` shipped in Chromium 134+ and Firefox in 2025; verify fallback for older Safari/mobile WebViews. | `showModal()` promotes to the **Top Layer**, makes outside DOM `inert`, traps focus, and adds `::backdrop`. `show()` opens a *non-modal* dialog with **no** `inert` and **no** backdrop. Always feature-detect `'closedBy' in HTMLDialogElement.prototype` before relying on backdrop click-to-dismiss without a fallback listener. |
+| **Invoker Commands API** | `<button commandfor="id" command="...">`, custom `--foo` commands, `CommandEvent` | **Baseline 2025** (Chrome/Edge 135+, Firefox 144+, Safari 26.2+) | Eliminates boilerplate `addEventListener('click')` for `show-popover`, `hide-popover`, `toggle-popover`, `show-modal`, `close`, `request-close`. **Gotcha:** Only works on `<button>` elements (not `<a>` or `<div>`), and custom commands **must** start with `--` (`command="--archive"`), dispatching `command` event on the *target* element (not the button). |
+| **Declarative Shadow DOM (DSD)** | `<template shadowrootmode="open\|closed">`, `shadowrootdelegatesfocus`, `shadowrootserializable` | **Baseline Widely Available** (Aug 2026; Chrome/Edge 111+, Safari 16.4+, Firefox 123+) | Enables SSR for Web Components with zero FOUC/CLS. **Gotcha:** The HTML parser consumes `<template shadowrootmode>` *once* and attaches a `ShadowRoot`—you cannot re-parse it via `innerHTML` (use `setHTMLUnsafe()` / `Document.parseHTMLUnsafe()` for security-conscious dynamic parsing). Hydration must check `if (this.shadowRoot)` instead of calling `this.attachShadow()`. |
+| **WCAG 2.2 (ISO/IEC 40500:2025)** | 9 new criteria (6 A/AA + 3 AAA) | Regulatory standard in EU (EAA June 2025), US (ADA Title II updates), UK/CA | Most interviewers skip AAA and drill **2.4.11 Focus Not Obscured (AA)**, **2.5.7 Dragging Movements (AA)**, **2.5.8 Target Size Minimum (AA: 24×24 CSS px)**, **3.2.6 Consistent Help (A)**, **3.3.7 Redundant Entry (A)**, and **3.3.8 Accessible Authentication (AA)**. |
+| **HTML `inert` & `beforematch`** | `inert` global boolean attribute; `hidden="until-found"` + `beforematch` event | `inert` **Baseline Widely Available**. `hidden="until-found"` in Chromium & modern engines (check Safari fallback). | `inert` removes subtree from *pointer*, *keyboard focus*, AND the *accessibility tree* (unlike `aria-hidden="true"` which leaves focusable links reachable by Tab!). `hidden="until-found"` keeps content searchable via Cmd/Ctrl+F and auto-expands accordions on match. |
+| **Exclusive `<details name="...">`** | `<details name="faq">`, `::details-content` pseudo-element | `<details name>` **Baseline Newly Available**; `::details-content` expanding across modern engines. | Sharing the same `name` turns `<details>` into a native JS-free accordion group. **Gotcha:** Opening one closes siblings in the same document/shadow tree, even if they aren't adjacent DOM nodes—be careful with generic names like `name="group"`. |
+
+### 1.2 Real-World Support & Degradation Patterns
+
+```html
+<!-- 1. Invoker Commands + Dialog + closedby with clean progressive enhancement -->
+<button type="button" commandfor="confirm-modal" command="show-modal">
+  Delete Property
+</button>
+
+<dialog id="confirm-modal" closedby="any" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Delete listing?</h2>
+  <p>This action cannot be undone.</p>
+  <form method="dialog">
+    <button value="cancel" autofocus>Cancel</button>
+    <button value="confirm">Delete</button>
+  </form>
+</dialog>
+
+<script type="module">
+  const dlg = document.getElementById('confirm-modal');
+
+  // Fallback for pre-Baseline 2025 browsers without invoker commands
+  if (!('commandForElement' in HTMLButtonElement.prototype)) {
+    document
+      .querySelector('[commandfor="confirm-modal"][command="show-modal"]')
+      ?.addEventListener('click', () => dlg.showModal());
+  }
+
+  // Fallback for backdrop light-dismiss when closedby isn't supported
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    dlg.addEventListener('click', (e) => {
+      if (e.target !== dlg) return;
+      const r = dlg.getBoundingClientRect();
+      const inside =
+        e.clientX >= r.left && e.clientX <= r.right &&
+        e.clientY >= r.top && e.clientY <= r.bottom;
+      if (!inside) dlg.close('backdrop');
+    });
+  }
+</script>
+```
+
+```html
+<!-- 2. Declarative Shadow DOM (SSR Web Component without double-attach crash) -->
+<price-badge>
+  <template shadowrootmode="open">
+    <style>
+      :host { display: inline-flex; padding: 2px 8px; border-radius: 6px; }
+      ::slotted(strong) { font-variant-numeric: tabular-nums; }
+    </style>
+    <slot></slot>
+  </template>
+  <strong>$420,000</strong>
+</price-badge>
+
+<script type="module">
+  class PriceBadge extends HTMLElement {
+    connectedCallback() {
+      // CRITICAL: SSR already created this.shadowRoot via DSD!
+      if (!this.shadowRoot) {
+        this.attachShadow({ mode: 'open' }).innerHTML = `<slot></slot>`;
+      }
+    }
+  }
+  customElements.define('price-badge', PriceBadge);
+</script>
+```
+
+### 1.3 WCAG 2.2 Quick Reference (Criteria You Must Name Correctly)
+
+| SC | Name | Level | Concrete Engineering Requirement |
+| :--- | :--- | :--- | :--- |
+| **2.4.11** | Focus Not Obscured (Minimum) | AA | Focused element must not be *entirely* hidden by sticky headers, cookie banners, or chat widgets. Fix: `scroll-padding-top` / `scroll-padding-bottom` matching sticky chrome height. |
+| **2.4.12** | Focus Not Obscured (Enhanced) | AAA | *No part* of the focused element may be obscured by author-created content. |
+| **2.4.13** | Focus Appearance | AAA | Focus indicator encloses element (or 2px thick perimeter) with ≥ 3:1 contrast between focused/unfocused states. |
+| **2.5.7** | Dragging Movements | AA | Any drag operation (map pan, Kanban reorder, slider) must have a **single-pointer** non-drag alternative (buttons, click-to-move, arrow inputs). |
+| **2.5.8** | Target Size (Minimum) | AA | Interactive targets ≥ **24×24 CSS px** (exceptions: inline links in prose, spacing circle of 24px diameter, user-agent defaults, essential). Note: iOS/Material recommend 44–48px; WCAG AA floor is 24px. |
+| **3.2.6** | Consistent Help | A | Repeated help mechanisms (contact, chat, FAQ) appear in the **same relative DOM order** across pages. |
+| **3.3.7** | Redundant Entry | A | Don't force users to re-type information already provided in the same multi-step flow (auto-populate or allow checkbox like "Same as billing address"). |
+| **3.3.8** | Accessible Authentication (Minimum) | AA | No cognitive function test (memorizing password, transcribing CAPTCHA, puzzle) unless an alternative exists (password manager paste allowed via `autocomplete`, passkeys/WebAuthn, magic link). |
+
+---
+
+## 2. 10 Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+### Q1: What is the difference between `<dialog>` and the Popover API? When do you use each?
+
+- **60-Second Answer (Memorize This):**
+  > "`<dialog>` and `popover` both render into the browser's Top Layer above every `z-index`, avoiding stacking-context bugs. The core distinction is **modality and intent**. Use `<dialog>` with `showModal()` for **modal, blocking workflows** like destructive confirmations or checkout steps—it automatically marks the background DOM `inert`, traps keyboard focus, dims the page via `::backdrop`, and closes on Escape. Use the **Popover API** (`popover="auto"` or `"manual"`) for **non-modal transient UI** like menus, tooltips, filter dropdowns, and toast banners—the user can keep interacting with the page, and `popover="auto"` gives built-in light-dismiss when clicking outside plus mutual exclusion with sibling auto popovers."
+
+- **3-Minute Deep-Dive (Add When Asked to Elaborate):**
+  > "Three architectural details separate a senior answer from a textbook one:
+  > 1. **Focus & `inert` semantics:** `dialog.showModal()` invokes the HTML spec's *inertness* algorithm on the rest of the document tree, updates the accessibility tree so screen readers cannot leave the dialog, and moves focus inside (`autofocus` or first tabbable). A `popover` leaves the rest of the document interactive and reachable by Tab—which is right for a dropdown menu or notification toast, and *wrong* for a confirmation modal.
+  > 2. **Dismissal & Top Layer stack:** Both participate in the Top Layer, rendered after the root stacking context in LIFO order. `popover="auto"` tracks a nested stack so clicking a parent menu keeps it open, clicking outside closes the stack, and opening an unrelated `auto` popover closes the previous one. `popover="manual"` opts out of light-dismiss (ideal for persistent toasts or floating video players). Meanwhile, `<dialog>` traditionally only dismissed on Escape; the 2025 `closedby="any|closerequest|none"` attribute standardizes backdrop light-dismiss declaratively, though I still ship a tiny bounding-rect fallback if targeting older WebViews.
+  > 3. **Pairing with Invoker Commands & CSS Anchor Positioning:** With `popovertarget` (or the newer `commandfor`/`command`), you eliminate JS state toggles and get automatic `aria-expanded` / `aria-details` wiring in browsers. For placement, popovers default to centered in the viewport unless positioned—so I pair them with CSS Anchor Positioning (`position-area`, `position-try-fallbacks`) instead of pulling in Popper.js. Finally, remember `<dialog>` has a `close` event with `dialog.returnValue` when submitted via `<form method="dialog">`, and a cancelable `cancel` event when Escape is pressed."
+
+### Q2: How do Invoker Commands (`commandfor` / `command`) change how we build interactive HTML?
+
+- **60-Second Answer:**
+  > "Invoker Commands—Baseline 2025—let a `<button>` declaratively trigger built-in actions on another element without writing `addEventListener('click')`. For example, `<button commandfor="menu" command="show-modal">` calls `showModal()` on `<dialog id="menu">`, and `toggle-popover`, `show-popover`, `hide-popover`, `close`, and `request-close` work the same way. For custom component logic, you prefix the command with double dashes like `command="--archive"`, and the target element receives a `CommandEvent` with `event.command` and `event.source`."
+
+- **3-Minute Deep-Dive:**
+  > "Why does this matter architecturally? Previously, `popovertarget` only solved popovers—modals still needed JS glue, and custom components each invented `data-action` attributes with fragile delegated listeners. Invoker Commands unify all of them under one accessible, event-driven primitive:
+  > - **SSR & Hydration win:** In server-rendered apps, modals and drawers can open immediately before JS finishes downloading/hydrating, improving real-world INP.
+  > - **Implicit accessibility wiring:** Browsers expose relationship semantics between the invoker `<button>` and target element automatically when using built-in commands.
+  > - **Security / constraint gotcha:** `commandfor` only operates on `<button>` elements (never `<div role="button">` or `<a>`) and resolves within the same **tree scope** (IDREF inside the same document or shadow root—it doesn't pierce shadow boundaries).
+  > - **Event routing:** For custom `--` commands, the `command` event fires on the *target*, NOT the button, and does **not** bubble—so you attach the listener to the target component itself, keeping encapsulation clean.
+  > - **Built-in nuance:** `close` forces a `<dialog>` closed directly; `request-close` fires the cancelable `cancel` event first so you can guard unsaved form edits."
+
+### Q3: How does Declarative Shadow DOM (DSD) solve Web Component SSR?
+
+- **60-Second Answer:**
+  > "Historically, Shadow DOM could only be created imperatively with JavaScript (`element.attachShadow()`), which meant Web Components couldn't be truly server-side rendered—users saw unstyled light DOM flash in until JS ran, hurting LCP and CLS. Declarative Shadow DOM solves this by allowing `<template shadowrootmode="open">` directly inside the HTML stream. As the browser parses the HTML, it immediately creates and attaches the `ShadowRoot` before JavaScript even executes, giving zero-FOUC, zero-CLS SSR for Web Components."
+
+- **3-Minute Deep-Dive:**
+  > "There are four subtle engineering points that distinguish hands-on experience:
+  > 1. **Hydration guard:** Because the HTML parser already converted the `<template shadowrootmode>` into a live `ShadowRoot` and removed the `<template>` node, your `connectedCallback()` must check `if (!this.shadowRoot)` before calling `attachShadow()`. Calling `attachShadow()` on an element with an existing shadow root throws a `NotSupportedError` unless handled.
+  > 2. **Cloning & innerHTML security:** Standard `innerHTML` and `DOMParser.parseFromString` intentionally **ignore** `shadowrootmode` by default for security (preventing template-injection surprises). To parse DSD strings dynamically, you use `Document.parseHTMLUnsafe()` or `element.setHTMLUnsafe()`—and only with sanitized HTML.
+  > 3. **Style deduplication at scale:** If you render 500 `<price-badge>` cards via SSR, repeating an inline `<style>` tag 500 times bloats HTML payload. With gzip/Brotli it compresses well on the wire, *but* during hydration you can adopt a shared `CSSStyleSheet` via `shadowRoot.adoptedStyleSheets`, or use `shadowrootserializable` when you need `getHTML({ serializableShadowRoots: true })`.
+  > 4. **Streaming & FOUC for custom CSS:** DSD still lets you keep `<link rel="stylesheet">` inside the shadow root, which modern browsers deduplicate in memory, though inline critical `<style>` avoids an extra render-blocking fetch."
+
+### Q4: Compare `inert`, `aria-hidden="true"`, `hidden`, `hidden="until-found"`, and `display: none`.
+
+- **60-Second Answer:**
+  > "Each removes content from a different layer of the browser pipeline: `display: none` and `hidden` remove it from **visual layout, focus order, and the accessibility tree**. `aria-hidden="true"` hides it **only from the accessibility tree**—it stays visually painted and its buttons stay keyboard-focusable, which is a severe accessibility bug if used on interactive containers. `inert` keeps it **visually visible** while blocking **all user input (mouse/touch), keyboard focus, find-in-page, and accessibility tree exposure**—perfect for background content behind a modal or off-screen carousel slides. `hidden="until-found"` visually hides content like an accordion panel while keeping it discoverable via browser Ctrl+F, firing a `beforematch` event to auto-expand it."
+
+- **3-Minute Deep-Dive:**
+  > "In interviews I visualize a 4-column matrix—Visual | Pointer | Keyboard Tab | Accessibility Tree:
+  > - `visibility: hidden`: blank box (still takes layout space), no pointer, no Tab, no A11y tree.
+  > - `opacity: 0`: invisible, **yes** pointer (unless `pointer-events: none`), **yes** Tab, **yes** A11y tree! Common bug on fading overlays.
+  > - `aria-hidden="true"`: visible, **yes** pointer, **yes** Tab, **no** A11y tree. WCAG violation if any descendant is focusable (`aria-hidden` focusable element error in Lighthouse/axe).
+  > - `inert`: visible (dim it with CSS `[inert] { opacity: .5; }`), **no** pointer, **no** Tab, **no** A11y tree, **no** text selection or find-in-page.
+  > - `hidden="until-found"`: visually collapsed via `content-visibility: hidden`, no Tab, no A11y tree until Ctrl+F matches inside it, then browser removes the attribute and fires `beforematch` so your React/JS state stays in sync.
+  > The golden rule: never build a modal backdrop or disabled drawer with `aria-hidden` alone—use native `<dialog>.showModal()` or put `inert` on sibling app shells."
+
+### Q5: Walk through the HTML parsing pipeline and why script loading attributes (`async`, `defer`, `type="module"`) affect LCP and INP.
+
+- **60-Second Answer:**
+  > "The browser parses HTML incrementally into the DOM, with a lookahead **preload scanner** discovering external CSS, fonts, images, and scripts early. A classic synchronous `<script>` **halts the HTML parser** until it downloads and executes. `async` downloads in parallel and executes *as soon as it arrives*, pausing the parser at an unpredictable time and breaking execution order. `defer` downloads in parallel and executes *in document order* right after HTML parsing completes, before `DOMContentLoaded`. ES modules (`type="module"`) are **deferred by default**, and you can opt into `async` on them when independent."
+
+- **3-Minute Deep-Dive:**
+  > "Where candidates fail is forgetting the **CSS-Script interaction (the parser-blocking trap)**:
+  > 1. CSS is *render-blocking*, not parser-blocking—HTML parsing continues while CSS downloads.
+  > 2. **However**, if a classic `<script>` appears *after* a `<link rel="stylesheet">`, the browser pauses script execution (and thus HTML parsing!) until that stylesheet finishes downloading and builds the CSSOM, because the script might call `getComputedStyle()`.
+  > 3. **Impact on Core Web Vitals:**
+  >    - Placing analytics/tag-manager as `async` can still hurt **INP** and **TBT** if a large script arrives while the user interacts early or blocks the main thread during hydration.
+  >    - Over-deferring your hero image via JS (client-side rendering it) destroys **LCP** because the preload scanner can't see it in the raw HTML. Put the hero `<img>` in SSR HTML with `fetchpriority="high"` and **never** `loading="lazy"` on above-the-fold images.
+  > 4. **Resource Hints:** `preconnect` for critical third-party origins (limit to 2–4), `preload` for late-discovered assets like CSS background hero images or fonts (`as="font" crossorigin`), and `rel="modulepreload"` for ES module dependency graphs."
+
+### Q6: How do you build a 100% accessible custom combobox / autocomplete or modal? (Native first vs ARIA)
+
+- **60-Second Answer:**
+  > "First rule of ARIA: **don't use ARIA if a native HTML element exists.** For modals, `<dialog>` with `showModal()` gives focus trapping, `inert` background, Escape handling, and Top Layer free. For simple static suggestions, `<input list="opts">` + `<datalist>` works with zero JS, though its styling is limited. When you need a rich styled autocomplete, use the WAI-ARIA **Combobox pattern**: `<input role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="listbox-id" aria-activedescendant="opt-2">`, paired with a `<ul role="listbox">` and `<li role="option">` items—keeping *DOM focus* on the input while managing *virtual focus* via `aria-activedescendant`."
+
+- **3-Minute Deep-Dive:**
+  > "Interviewers ask combobox specifically to see if you know the **roving focus vs `aria-activedescendant` distinction**:
+  > - Keep actual keyboard focus on the `<input>` so the user can keep typing characters while arrowing through results. Moving real DOM focus into the `<li>` breaks typing!
+  > - Track the highlighted option ID and update `aria-activedescendant` on `ArrowDown`/`ArrowUp`, ensuring `aria-selected="true"` matches and `scrollIntoView({ block: 'nearest' })` keeps it visible.
+  > - **Screen reader announcements:** Pair dynamic result counts with a polite live region (`<div role="status" aria-live="polite">5 results available.</div>`) so blind users know filtering finished without interrupting their typing.
+  > - **Trap to avoid:** Never put `tabindex="0"` on listbox options, and never rely on `blur` alone to close the popup before checking `mousedown` (or `relatedTarget` in `focusout`), otherwise clicking an option closes the menu before the click registers!"
+
+### Q7: What are the most common real-world HTML security bugs (XSS, Tabnabbing, Clickjacking, Injection)?
+
+- **60-Second Answer:**
+  > "The big four HTML-layer vulnerabilities are: (1) **DOM/Stored XSS** from passing untrusted strings into `innerHTML`, `outerHTML`, `document.write()`, or unquoted attributes/`href="javascript:..."`—mitigate with `textContent`, strict escaping, **DOMPurify**, **Trusted Types**, and a nonce-based **Content Security Policy (CSP)**. (2) **Reverse Tabnabbing** on `target="_blank"` links—modern browsers implicitly apply `rel="noopener"`, but explicitly add `noopener noreferrer` for older engines and referrer privacy. (3) **Clickjacking**—mitigate with `Content-Security-Policy: frame-ancestors 'none'` (superseding `X-Frame-Options`). (4) **Open redirects / DOM clobbering**—never trust `id`/`name` globals colliding with `window` properties."
+
+- **3-Minute Deep-Dive:**
+  > "To sound like a Staff engineer, explain **defense in depth** across HTML + HTTP headers:
+  > - **URL scheme validation:** Even inside React's safe JSX escaping, `<a href={userUrl}>` does **not** neutralize `javascript:alert(1)`! Always parse with `new URL(input, location.origin)` and allowlist `http:`, `https:`, and `mailto:`.
+  > - **DOM Clobbering:** If a user injects `<form id="config"><input name="apiUrl" value="https://evil.com"></form>`, accessing `window.config.apiUrl` returns the DOM node instead of your config string! Avoid storing globals on `window` and verify types.
+  > - **Third-party `<iframe>` sandboxing:** Use `<iframe sandbox="allow-scripts allow-same-origin">` carefully—**never combine** `allow-scripts` and `allow-same-origin` on *same-origin* untrusted content, because the framed script can just remove its own `sandbox` attribute!
+  > - **Subresource Integrity (SRI):** For CDN scripts/styles, attach `integrity="sha384-..." crossorigin="anonymous"` so a compromised CDN cannot serve tampered code.
+  > - **HTML5 Sanitizer API & Trusted Types:** Enforce `require-trusted-types-for 'script'` in CSP so raw strings passed to dangerous sinks throw at runtime."
+
+### Q8: How do responsive images (`srcset`, `sizes`, `<picture>`) work together, and why do people get LCP wrong?
+
+- **60-Second Answer:**
+  > "Use **`srcset` + `sizes` on `<img>`** for **resolution switching** (same visual image at different pixel widths so phones don't download 2400px desktop hero files). Use **`<picture>` with `<source>`** for **art direction** (different crops/aspect ratios per breakpoint) or **format negotiation** (AVIF → WebP → JPEG fallback). Always set explicit `width` and `height` attributes so the browser reserves the aspect ratio before download, preventing CLS."
+
+- **3-Minute Deep-Dive:**
+  > "Three nuances interviewers probe:
+  > 1. **Browser picks *one* resource early:** With `srcset` width descriptors (`400w, 800w, 1600w`) + `sizes="(max-width: 768px) 100vw, 50vw"`, the preload scanner multiplies `sizes` by `devicePixelRatio` (DPR) to pick the smallest adequate file **before CSS layout runs**. If you omit `sizes`, browsers assume `100vw`, causing desktop cards in a 4-column grid to download gigantic 4× oversized images!
+  > 2. **`sizes="auto"` (modern lazy images):** When using `loading="lazy"`, modern HTML supports `sizes="auto"` so the browser can use the actual rendered layout width—only valid for *lazy-loaded* images (never the LCP hero!).
+  > 3. **Above-the-fold LCP checklist:**
+  >    - Never put `loading="lazy"` on the hero image.
+  >    - Add `fetchpriority="high"` and `decoding="sync"` (or default) on the single hero LCP image.
+  >    - Don't hide the hero inside a CSS `background-image` if it's the LCP element—use a real `<img>` so the preload scanner finds it immediately and you get `alt` text for accessibility + SEO.
+  > 4. **SVG vs Raster:** Remember `<img src="icon.svg">` treats the SVG as an isolated document (no JS execution, no external font fetch, safe for user uploads)."
+
+### Q9: What makes HTML forms production-grade (accessibility, UX, validation, i18n, mobile keyboards)?
+
+- **60-Second Answer:**
+  > "A production-grade HTML form pairs **semantic structure** (`<form>`, `<fieldset>`/`<legend>`, explicit `<label for="">`), **native input UX** (correct `type`, `inputmode`, `enterkeyhint`, and standard `autocomplete` tokens like `email`, `one-time-code`, `cc-number`), **accessible validation** (linking error messages with `aria-describedby` and `aria-invalid="true"`, focusing the first invalid field or an error summary on submit), and **zero redundant entry** per WCAG 2.2 SC 3.3.7."
+
+- **3-Minute Deep-Dive:**
+  > "Details that impress interviewers immediately:
+  > - **`type` vs `inputmode`:** Never use `type="number"` for credit cards, ZIP codes, OTPs, or phone numbers! `type="number"` strips leading zeros, allows `e`/`+`/`-`, renders ugly spinners, and accidentally changes value on mouse-wheel scroll. Use `type="text" inputmode="numeric" pattern="[0-9]*"`.
+  > - **`novalidate` myth:** Adding `novalidate` to `<form>` only disables the browser's inconsistent native popup bubbles so you can render accessible, brand-styled inline errors—it does **not** disable the Constraint Validation API (`input.validity`, `checkValidity()`, `setCustomValidity()`).
+  > - **WCAG 2.2 SC 3.3.8 (Accessible Auth):** Never block password paste (`onPaste={e => e.preventDefault()}`), and set `autocomplete="current-password"` / `"new-password"` / `"username webauthn"` so password managers and passkeys work seamlessly.
+  > - **i18n & Bidirectional text:** Wrap user-generated mixed-language text (Arabic/Hebrew names next to English numbers/URLs) in `<bdi>` or set `dir="auto"` on inputs and display blocks so punctuation doesn't jump to the wrong side.
+  > - **Submission resilience:** Disable or guard double-submit via `aria-disabled="true"` (rather than `disabled`, which kicks keyboard focus out of the button!) while an async request is in flight."
+
+### Q10: Explain WCAG 2.2's new criteria and how you operationalize accessibility in a real engineering team.
+
+- **60-Second Answer:**
+  > "WCAG 2.2 became an ISO standard and adds 6 new Level A/AA criteria that directly hit everyday frontend bugs: **2.4.11 Focus Not Obscured** (sticky headers/banners can't completely hide focused controls), **2.5.7 Dragging Movements** (every drag needs a click/tap alternative), **2.5.8 Target Size Minimum** (24×24 CSS px floor), **3.2.6 Consistent Help** (help links in consistent order), **3.3.7 Redundant Entry** (don't re-ask data in multi-step flows), and **3.3.8 Accessible Authentication** (no cognitive puzzles/blocked paste). I enforce them in CI via `eslint-plugin-jsx-a11y` + Playwright `@axe-core/playwright`, plus a mandatory 2-minute keyboard-only and VoiceOver smoke check on PRs."
+
+- **3-Minute Deep-Dive:**
+  > "Automated scanners like axe catch only ~30–40% of real accessibility defects (mostly missing `alt`, contrast, duplicate IDs, invalid ARIA). A Staff engineer splits verification into 3 gates:
+  > 1. **Static & CI (fast, catches regressions):** `eslint-plugin-jsx-a11y` in lint + Playwright tests asserting `axe` zero critical/serious violations, plus unit tests using React Testing Library queries (`getByRole`, `getByLabelText`)—if you can't query a control by role & accessible name, a screen reader user can't either!
+  > 2. **Design System primitives (high leverage):** Fix **2.5.8 Target Size** (hit-area padding), **2.4.11** (`scroll-padding-block` tokens), focus-visible rings, and `<dialog>`/`popover` keyboard contracts *once* inside shared UI components so feature teams inherit compliance automatically.
+  > 3. **Manual release gate (catches the remaining 60%):** Full Tab/Shift+Tab flow through modals/drawers, Zoom to 200% & 400% (Reflow), `prefers-reduced-motion` check, and quick VoiceOver/NVDA pass on checkout/auth."
+
+---
+
+## 3. 6 Interviewer Follow-Up Trap Chains
+
+### Trap Chain 1: `<dialog>` vs Popover vs Custom Portal Modal
+- **Initial Q:** "Why use `<dialog>` instead of a `<div>` with `position: fixed; z-index: 9999`?"
+  - *Trap Follow-Up 1:* "Okay, I render my `<div>` inside a React Portal at `document.body` so `z-index` works. Why do I still need `<dialog>`?"
+    - *Most candidates stop at "semantics."* They forget **inertness** and **Top Layer**.
+  - *Trap Follow-Up 2:* "Fine, I put `aria-modal="true"` on my Portal `<div>`. Now screen readers treat it as modal, right?"
+    - *Trap:* `aria-modal="true"` alone has historically inconsistent screen-reader behavior and does **not** prevent Tab focus or mouse clicks from escaping to background DOM!
+  - **Winning Answer:** "Portals escape CSS stacking contexts (`transform`, `filter`, `isolation: isolate`), *not* the Top Layer (a sibling full-screen video or tooltip with higher `z-index` still fights it). `aria-modal` is only a hint—without making background siblings `inert` and wiring a strict focus trap + Escape listener + focus restoration to the opener button, users still escape. `<dialog>.showModal()` implements all four in C++ at the engine level, adds `::backdrop`, and fires cancelable `cancel`/`close` events with `returnValue`. If I *must* support a non-modal anchored tooltip or dropdown, I switch to `popover`—not `dialog`."
+
+### Trap Chain 2: `tabindex` & Keyboard Accessibility
+- **Initial Q:** "I need a clickable card that acts like a button. Can I put `tabindex="0"` and `onClick` on a `<div>`?"
+  - *Trap Follow-Up 1:* "What if I add `role="button"` too?"
+    - *Trap:* `role="button"` only changes the Accessibility Tree announcement; it adds **zero** keyboard behavior.
+  - *Trap Follow-Up 2:* "Okay, I added `onKeyDown` for `Enter`. Done?"
+    - *Trap:* Native buttons activate on **Enter (keydown)** AND **Space (keyup, calling `e.preventDefault()` on keydown so the page doesn't scroll!)**.
+  - **Winning Answer:** "For cards with *one* primary action, use the **pseudo-content link trick**: put a real `<a href>` on the card title and stretch its `::after` pseudo-element across the card (`position: relative` on card, `position: absolute; inset: 0` on `a::after`). Never wrap a whole card with inner buttons/links inside a single `<a>` or `<button>` (interactive content nested inside interactive content is invalid HTML and breaks screen readers). And never use `tabindex > 0`—it hijacks document tab order and creates nightmare maintenance."
+
+### Trap Chain 3: Semantic Heading Hierarchy & HTML5 Outline Myth
+- **Initial Q:** "I have three `<section>` elements on my page. Should each `<section>` start with its own `<h1>`?"
+  - *Trap Follow-Up 1:* "Wait, didn't the HTML5 spec say sectioning elements create a new outline context?"
+    - *Trap:* Older tutorials and MDN pages repeated that myth for a decade.
+  - *Trap Follow-Up 2:* "So how many `<h1>` tags are allowed per page, and does it hurt SEO or accessibility to have two?"
+    - *Trap:* Saying "multiple `<h1>`s are invalid HTML" is slightly wrong; saying "they reset automatically" is completely wrong.
+  - **Winning Answer:** "No browser or screen reader ever implemented the HTML5 Document Outline Algorithm, and the WHATWG spec officially removed it. Screen reader users jump through pages using heading level shortcuts (`1`–`6`). Always maintain a strict, sequential `h1 → h2 → h3` outline with no skipped levels, and style heading sizes purely with CSS classes (not heading tags). Keep one `<h1>` per page for clarity and landmarks—even if a second `<h1>` inside a `<dialog>` is technically parseable, sequential levels inside the document remain the universal accessibility contract."
+
+### Trap Chain 4: `autocomplete`, `type="number"`, and Validation
+- **Initial Q:** "Why shouldn't I use `<input type="number">` for a 6-digit SMS verification code or phone number?"
+  - *Trap Follow-Up 1:* "What if I hide the spinners with CSS `::-webkit-inner-spin-button`?"
+    - *Trap:* Doesn't fix leading zeros, scrolling wheel mutations, scientific notation `e`, or iOS numeric keypad UX.
+  - *Trap Follow-Up 2:* "If I switch to `type="text"`, won't mobile users get the full QWERTY keyboard and lose OTP autofill?"
+  - **Winning Answer:** "Use `<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6">`. `inputmode="numeric"` triggers the clean number pad on mobile; `autocomplete="one-time-code"` enables native iOS/Android SMS autofill; `type="text"` preserves leading zeros (`007412`), disables mouse-wheel value changes, rejects `e`/`+`/`-`, and satisfies WCAG 2.2 SC 3.3.8 because paste and autofill work untouched."
+
+### Trap Chain 5: `target="_blank"`, `rel`, and `iframe` Sandboxing
+- **Initial Q:** "Is `<a href="https://external.com" target="_blank">` still a security vulnerability in 2025?"
+  - *Trap Follow-Up 1:* "If modern browsers imply `rel="noopener"`, why do linters and senior engineers still flag it?"
+    - *Trap:* `noopener` only stops `window.opener`; it does *not* stop sending the `Referer` header, nor cover legacy WebViews.
+  - *Trap Follow-Up 2:* "Switching to embedded content: I put `<iframe sandbox="allow-scripts allow-same-origin" src="/user-preview.html">` to safely run user HTML. Is that safe?"
+    - *Trap:* That combination completely **defeats** the sandbox!
+  - **Winning Answer:** "For links, browsers now default `target="_blank"` to `noopener`, though explicitly adding `rel="noopener noreferrer"` protects older embedded WebViews and strips referrer leakage. For `<iframe>`, combining `allow-scripts` + `allow-same-origin` on a **same-origin** document lets the framed script call `frameElement.removeAttribute('sandbox')` and access parent cookies/DOM—total sandbox escape! Always serve untrusted HTML from a **separate origin/domain** (so `allow-same-origin` refers to the untrusted origin, not your app) or drop `allow-same-origin` to lock it into an opaque `null` origin."
+
+### Trap Chain 6: HTML Streaming, SSR & `defer` vs `async`
+- **Initial Q:** "Our SSR page sends a big inline JSON `<script id="__NEXT_DATA__">` and several JS bundles. Should we mark app bundles `async` so they load faster?"
+  - *Trap Follow-Up 1:* "Wait—`async` executes earlier than `defer`, so isn't earlier execution always faster?"
+    - *Trap:* Early execution during HTML parsing stalls DOM construction, causes out-of-order dependency errors, and spikes main-thread blocking time.
+  - *Trap Follow-Up 2:* "Then why do third-party analytics snippets still recommend `async`?"
+  - **Winning Answer:** "`async` is strictly for **independent, order-insensitive** scripts (analytics, beacons) where you don't care if they run before or after DOMContentLoaded. Even then, heavy third-party `async` scripts can hurt INP by occupying the main thread while users try to click hydrated UI. App code and frameworks should use **`defer` or `type="module"`** so downloads happen in parallel *without* blocking HTML parsing, execute deterministically in document order, and run after the full initial DOM is constructed. Better yet, use `requestIdleCallback` or Partytown/Web Workers for non-critical analytics."
+
+---
+
+## 4. Leveling / Bar-Raiser Rubric (Mid vs Senior vs Staff)
+
+| Dimension | Mid-Level (L4) | Senior (L5) | Staff / Principal (L6) |
+| :--- | :--- | :--- | :--- |
+| **Semantics & Top Layer** | Uses `<header>`, `<nav>`, `<main>`, `<button>`, `<dialog>` accurately. Knows `alt` text basics. | Explains Top Layer, `inert` vs `aria-hidden`, `popover="auto\|manual"`, `closedby`, and Invoker Commands (`commandfor`). Chooses native over custom ARIA reliably. | Designs org-wide **primitive contracts** (accessible Dialog/Popover/Combobox components) with progressive enhancement fallbacks and zero duplicate JS modal libraries across micro-frontends. |
+| **Accessibility (WCAG 2.2)** | Fixes Lighthouse/axe flags; knows keyboard Tab + Enter/Space + `label for`. | Names WCAG 2.2 AA deltas (2.4.11 Focus Not Obscured, 2.5.7 Dragging, 2.5.8 Target Size, 3.3.7/3.3.8). Builds live regions and `aria-activedescendant` correctly. | Embeds accessibility into **shift-left CI** (RTL role queries, Playwright axe, design-token minimums, manual release gates) and tracks compliance risk (EAA/ADA Title II). |
+| **Browser Pipeline & Perf** | Knows `async` vs `defer`, `loading="lazy"`, `srcset`, `width`/`height` for CLS. | Explains preload scanner, CSS-blocks-script interaction, `fetchpriority="high"`, `sizes` vs `<picture>`, and how SSR streaming impacts TTFB/LCP/INP. | Balances **bundle/DOM architecture** (DOM node count budgets, DSD for SSR Web Components, `content-visibility` / `hidden="until-found"`, Speculation Rules) against real CrUX field metrics. |
+| **Security at HTML Boundary** | Escapes user input; avoids `dangerouslySetInnerHTML`. | Catches `javascript:` URLs, `iframe sandbox` escapes, DOM clobbering, clickjacking (`frame-ancestors`), and CSP nonces/`'strict-dynamic'`. | Establishes **default-safe platform guardrails** (Trusted Types enforcement, automated DOMPurify wrappers, separate-origin preview sandboxes, SRI pipelines). |
+
+### Exact Strong Hire vs Reject Signals
+- **Strong Hire Signals:**
+  - Starts with *"Let's check if a native HTML element handles this before reaching for JS/ARIA."*
+  - Correctly distinguishes **visual visibility**, **pointer events**, **keyboard focus**, and **accessibility tree** when debugging overlays.
+  - Mentions **progressive enhancement** and engine support nuances (`closedby`, `commandfor`, `popover="hint"`) without guessing.
+  - Connects HTML choices directly to **CrUX metrics** (LCP, INP, CLS) and real user impact (screen readers, voice control, low-end mobile).
+- **Instant Reject / Down-Level Signals:**
+  - Claims `<section>` resets `<h1>` levels via the "HTML5 document outline."
+  - Recommends `<div role="button">` without keyboard Enter/Space handling or suggests `tabindex="1"`, `tabindex="2"`.
+  - Suggests `loading="lazy"` on the hero LCP image or `type="number"` for OTP/credit card inputs.
+  - Recommends `aria-hidden="true"` to "disable" background DOM behind a modal, or `sandbox="allow-scripts allow-same-origin"` on same-origin untrusted HTML.
+
+---
+
+## 5. Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A Pairs)
+
+1. **Q:** What single difference separates `<dialog>.showModal()` from `<dialog>.show()`?
+   **A:** `showModal()` enters the Top Layer, renders `::backdrop`, makes outside DOM `inert`, traps focus, and handles Escape; `show()` is non-modal with none of those.
+2. **Q:** What is the difference between `popover="auto"` and `popover="manual"`?
+   **A:** `auto` supports light-dismiss (click outside / Escape) and auto-closes sibling `auto` popovers; `manual` stays open until explicitly closed (e.g., persistent toasts).
+3. **Q:** What attribute on `<dialog>` declaratively enables backdrop click-to-dismiss?
+   **A:** `closedby="any"` (`closerequest` = Escape only; `none` = JS/form only). Feature-detect `'closedBy' in HTMLDialogElement.prototype`.
+4. **Q:** Which HTML elements support Invoker Commands (`commandfor` / `command`)?
+   **A:** Only `<button>` elements. Custom commands must start with `--` and fire a non-bubbling `CommandEvent` on the **target** element.
+5. **Q:** What is the difference between `command="close"` and `command="request-close"` on a `<dialog>`?
+   **A:** `close` closes immediately; `request-close` fires the cancelable `cancel` event first (useful for unsaved-changes prompts).
+6. **Q:** How do you prevent a Declarative Shadow DOM Web Component from throwing during JS hydration?
+   **A:** Check `if (!this.shadowRoot)` in `connectedCallback()` before calling `this.attachShadow({ mode: 'open' })`.
+7. **Q:** Why does `el.innerHTML = '<template shadowrootmode="open">...'` NOT attach a shadow root?
+   **A:** `innerHTML` ignores DSD for security; use `el.setHTMLUnsafe()` or `Document.parseHTMLUnsafe()` only on sanitized markup.
+8. **Q:** Why is `aria-hidden="true"` dangerous on a container that holds links or buttons?
+   **A:** It hides elements from screen readers while leaving them keyboard-focusable via Tab (WCAG failure). Use `inert` instead.
+9. **Q:** What does `hidden="until-found"` do that `hidden` doesn't?
+   **A:** Keeps collapsed content searchable via browser Ctrl/Cmd+F; on match, the browser reveals it and fires the `beforematch` event.
+10. **Q:** What is the WCAG 2.2 AA minimum target size (SC 2.5.8)?
+    **A:** 24×24 CSS px (unless inline prose, spacing exception, UA default, or essential).
+11. **Q:** How do you fix WCAG 2.2 SC 2.4.11 (Focus Not Obscured) with a 64px sticky header?
+    **A:** Set `scroll-padding-top: 64px` (plus a small buffer, e.g. `80px`) on `html` so focus scrolling clears the sticky bar.
+12. **Q:** Name two things prohibited by WCAG 2.2 SC 3.3.8 (Accessible Authentication AA).
+    **A:** Blocking password copy/paste and requiring cognitive puzzles/memorization with no alternative (passkeys, password managers, magic links pass).
+13. **Q:** What attribute turns multiple `<details>` elements into a mutually exclusive JS-free accordion?
+    **A:** Sharing the same `name` attribute (e.g., `<details name="faq">`).
+14. **Q:** What happens when a classic `<script>` follows a `<link rel="stylesheet">` in HTML?
+    **A:** The script **waits** for the CSS to download and build the CSSOM before executing, blocking the HTML parser in the meantime.
+15. **Q:** Default loading behavior of `<script type="module">`?
+    **A:** Deferred by default (parallel download, executes in document order after parsing completes, strict mode, scoped).
+16. **Q:** What happens if you omit `sizes` when using `srcset` width descriptors (`400w, 800w`)?
+    **A:** The browser assumes `sizes="100vw"`, often downloading massively oversized images for multi-column cards.
+17. **Q:** Why must `autocomplete="username"` and `aria-label` respect WCAG 2.5.3 (Label in Name)?
+    **A:** If `aria-label` overrides visible button text without containing that exact visible text, voice-control users can't trigger it by speaking what they see.
+18. **Q:** Which `<input>` attributes should you use for a 6-digit SMS OTP code?
+    **A:** `type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6"`.
+19. **Q:** Why is `iframe sandbox="allow-scripts allow-same-origin"` dangerous on same-origin untrusted HTML?
+    **A:** The framed script shares your origin and can remove its own `sandbox` attribute, escaping to access parent DOM and cookies.
+20. **Q:** What HTTP CSP directive supersedes `X-Frame-Options` for clickjacking protection?
+    **A:** `Content-Security-Policy: frame-ancestors 'none'` (or `'self'`).
+
+
+---
+
+## 6. Live-Coding / Whiteboard Debug Clinic (5 Real Broken Snippets → Fixed)
+
+### 6.1 Broken Modal + Background Trap
+```html
+<!-- ❌ BAD: Div portal with aria-modal, no inert, no focus return, unlabelled close -->
+<div class="modal-backdrop">
+  <div role="dialog" aria-modal="true" class="modal">
+    <div onclick="closeModal()">✕</div>
+    <h3>Delete account?</h3>
+    <button>Confirm</button>
+  </div>
+</div>
+
+<!-- ✅ GOOD: Native Top Layer <dialog> with closedby, label, and method="dialog" -->
+<button type="button" commandfor="delete-acct" command="show-modal">Delete account</button>
+<dialog id="delete-acct" closedby="any" aria-labelledby="delete-acct-title">
+  <form method="dialog">
+    <button type="submit" value="cancel" aria-label="Close dialog">✕</button>
+    <h2 id="delete-acct-title">Delete account?</h2>
+    <p>This permanently removes your saved listings.</p>
+    <button type="submit" value="cancel" autofocus>Cancel</button>
+    <button type="submit" value="confirm">Confirm</button>
+  </form>
+</dialog>
+```
+**What to say aloud:** "Native `<dialog>.showModal()` replaces the manual backdrop, focus trap, Escape listener, and background `inert` wiring. The `✕` is now a real `<button>` with an `aria-label`, heading levels don't skip, and `autofocus` lands safely on *Cancel* for destructive confirmation UX."
+
+### 6.2 Broken Accessible Accordion
+```html
+<!-- ❌ BAD: Non-focusable heading click + display:none breaks Ctrl+F -->
+<div class="faq-title" onclick="toggle(this)">Shipping policy</div>
+<div class="faq-body" style="display:none">Free shipping over $50.</div>
+
+<!-- ✅ GOOD: Native exclusive accordion (zero JS, keyboard + screen reader + Ctrl+F friendly) -->
+<details name="checkout-faq">
+  <summary>Shipping policy</summary>
+  <p>Free shipping over $50.</p>
+</details>
+<details name="checkout-faq">
+  <summary>Return policy</summary>
+  <p>30-day free returns on unused items.</p>
+</details>
+```
+**What to say aloud:** "Using `<details name="checkout-faq">` gives native Enter/Space keyboard toggles, implicit expanded/collapsed state in the accessibility tree, automatic sibling closing, and browser find-in-page auto-expansion—with zero JavaScript."
+
+### 6.3 Broken OTP / Payment Form
+```html
+<!-- ❌ BAD: type=number breaks leading zeros, blocks paste, no autocomplete -->
+<form>
+  <div>Verification Code</div>
+  <input type="number" placeholder="123456" onpaste="return false" />
+  <div class="btn" onclick="submit()">Verify</div>
+</form>
+
+<!-- ✅ GOOD: WCAG 2.2 SC 3.3.8 + mobile autofill + accessible error association -->
+<form novalidate>
+  <label for="otp">6-digit verification code</label>
+  <input
+    id="otp"
+    name="otp"
+    type="text"
+    inputmode="numeric"
+    pattern="[0-9]{6}"
+    maxlength="6"
+    autocomplete="one-time-code"
+    enterkeyhint="done"
+    aria-describedby="otp-hint otp-error"
+    aria-invalid="false"
+    required
+  />
+  <p id="otp-hint">Check your SMS messages.</p>
+  <p id="otp-error" role="alert" hidden></p>
+  <button type="submit">Verify</button>
+</form>
+```
+**What to say aloud:** "`type="text" inputmode="numeric"` keeps leading zeros and prevents mouse-wheel value drift; removing `onpaste="return false"` complies with WCAG 2.2 SC 3.3.8; `autocomplete="one-time-code"` enables native SMS autofill; and `aria-describedby` links both hint and error cleanly."
+
+### 6.4 Broken Hero Image (Kills LCP + CLS)
+```html
+<!-- ❌ BAD: Lazy-loaded above the fold, no dimensions, no fetchpriority, missing alt -->
+<img src="/hero-2400.jpg" loading="lazy" />
+
+<!-- ✅ GOOD: Responsive hero tuned for instant LCP and zero CLS -->
+<picture>
+  <source
+    type="image/avif"
+    srcset="/hero-800.avif 800w, /hero-1600.avif 1600w, /hero-2400.avif 2400w"
+    sizes="100vw"
+  />
+  <img
+    src="/hero-1600.jpg"
+    srcset="/hero-800.jpg 800w, /hero-1600.jpg 1600w, /hero-2400.jpg 2400w"
+    sizes="100vw"
+    width="1600"
+    height="900"
+    fetchpriority="high"
+    decoding="sync"
+    alt="Modern glass residence overlooking the bay at sunset"
+  />
+</picture>
+```
+**What to say aloud:** "I remove `loading="lazy"` so the preload scanner fetches the hero immediately, add `fetchpriority="high"`, reserve aspect ratio via `width`/`height` to prevent CLS, and negotiate AVIF with JPEG fallback using `sizes` matching actual rendered width."
+
+### 6.5 Broken Clickable Card (Nested Interactive Elements)
+```html
+<!-- ❌ BAD: Whole card wrapped in <a> containing a <button> — invalid HTML! -->
+<a href="/homes/42" class="card">
+  <h3>Marina Loft</h3>
+  <button onclick="save(42)">Save</button>
+</a>
+
+<!-- ✅ GOOD: Valid HTML using stretched pseudo-link + elevated interactive sibling -->
+<article class="card" style="position: relative;">
+  <h3><a href="/homes/42" class="card-link">Marina Loft</a></h3>
+  <button type="button" class="card-save" aria-label="Save Marina Loft">Save</button>
+</article>
+<style>
+  .card-link::after { content: ""; position: absolute; inset: 0; }
+  .card-save { position: relative; z-index: 1; }
+</style>
+```
+**What to say aloud:** "Nesting `<button>` inside `<a>` is invalid HTML that breaks screen-reader focus and click bubbling. Stretching `a::after` across the card makes the whole surface clickable while keeping *Save* an independent sibling button above it (`z-index: 1`)."
+
+### 6.6 Pre-Interview 60-Second HTML Checklist
+- [ ] **Top Layer:** Modal → `<dialog>.showModal()` (+ `closedby`); Non-modal → `popover="auto|manual"`.
+- [ ] **Declarative triggers:** `<button commandfor="..." command="...">` (check `commandForElement` fallback if older browsers matter).
+- [ ] **Focus & inert:** Never `aria-hidden="true"` on focusable subtrees; always `inert`.
+- [ ] **WCAG 2.2:** Recall 2.4.11, 2.5.7, 2.5.8 (24×24px), 3.2.6, 3.3.7, 3.3.8.
+- [ ] **Web Component SSR:** DSD `<template shadowrootmode="open">` + `if (!this.shadowRoot)` guard.
+- [ ] **Forms:** `type="text" inputmode="numeric"` for OTPs/ZIPs/cards, never block paste, `autocomplete` tokens, `aria-describedby` errors.
+- [ ] **Performance:** Hero `<img>` with `fetchpriority="high"`, explicit `width`/`height`, no `loading="lazy"`, `defer`/`type="module"` scripts.
+- [ ] **Security:** URL scheme allowlist, `frame-ancestors 'none'`, nonce CSP, DOMPurify/Trusted Types, never same-origin `allow-scripts allow-same-origin`.

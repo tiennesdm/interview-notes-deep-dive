@@ -1270,3 +1270,487 @@ env:
 - **Rendering & Memory:** FlashList for every list > 20 items (`getItemType` + `estimatedItemSize`); CDN-resized images (`w=` matching box × `PixelRatio`) + `expo-image`/`FastImage` with recycling key; Reanimated `'worklet'` for all gestures/scroll animations; `freezeOnBlur: true` in React Navigation screens; zero `setState` inside scroll/gesture handlers.
 - **Security & Compliance:** Hardware-backed Keychain/Keystore for tokens; no hardcoded secrets in JS bundle; TLS 1.3 + SPKI cert pinning with **backup pin + kill-switch TTL**; `FLAG_SECURE` / iOS privacy overlay on sensitive screens; Privacy Manifest (`PrivacyInfo.xcprivacy`) updated for Apple App Store; Android `targetSdk` current for Play Store.
 - **Observability & Release:** Composed Hermes sourcemap + `.dSYM` + R8 `mapping.txt` + `.so` symbols uploaded automatically in CI; staged rollout (1% → 10% → 50% → 100%) on Play/App Store; Ed25519-signed OTA with crash-loop rollback watchdog gated by `nativeFingerprint`; force-update / soft-update banner wired to backend minimum supported app version config.
+
+
+---
+
+## PART G: Crack the Interview: 2025–2026 Deep Research Expansion
+
+> [!IMPORTANT]
+> **How to use this section:** React Native interviews in 2025–2026 have fundamentally moved past "explain the Bridge JSON serialization." Senior and Staff loops now expect fluent, production-grounded mastery of **New Architecture (Fabric / TurboModules / JSI / Codegen) as default & mandatory**, **Bridgeless Mode**, **React 19 semantics**, **Hermes V1 / Static Hermes**, **React Compiler**, **Expo CNG + EAS Workflows**, and **Android 16 KB page-size compliance**.
+
+---
+
+### G.1 2025–2026 Modern Shifts & Production Trade-Offs
+
+| Modern Shift (2025–2026) | What Changed | Production Upside | Real Trade-Off / Failure Mode |
+| :--- | :--- | :--- | :--- |
+| **New Architecture Default → Mandatory** (RN 0.76+ / 0.77+ / 0.78+ → 0.80+) | **RN 0.76** enabled the New Architecture (**Fabric** renderer, **TurboModules**, **Codegen**, JSI) **by default** with automatic legacy interop layers. **RN 0.77** shipped Android 16 KB alignment & styling improvements (`display: contents`, `boxShadow`). **RN 0.78+** tightened **React 19** alignment. By **RN 0.80–0.82**, legacy architecture deprecation completed (`newArchEnabled=false` phased out). | Synchronous layout measurement (`measure()` without async bridge flicker), lazy TurboModule loading (faster cold start), concurrent React features (`useTransition`, `Suspense`), direct C++ host objects via JSI. | Interop layer masks unmaintained native modules — **complex third-party SDKs** (BLE, DRM, custom video/maps, older payment SDKs) can still crash or leak memory under Fabric shadow-tree recycling or strict Kotlin/Swift bridging. |
+| **Bridgeless Mode** | Eliminates the legacy `CatalystInstance` / `Bridge` completely — not even as a fallback. JS runtime, TurboModules, Fabric event dispatch, error handling, and Timers all talk directly via **JSI + C++**. | Cuts initialization overhead, removes dead memory allocations from legacy bridge queues, eliminates silent serialization bugs, and unifies crash/exception reporting. | Old debugging/inspection tools and any native module accessing legacy `getCatalystInstance()` / `RCTBridge` APIs directly break hard until migrated to `TurboModule` / `RCTModuleRegistry` or clean interop shims. |
+| **React 19 in React Native** | Aligned across RN **0.78+**: `ref` as a regular prop (no more `forwardRef` boilerplate), `use()` hook for reading promises/context, **Actions** (`useActionState`, `useOptimistic`), improved Suspense/hydration error reporting, and **React DOM-like Node APIs** in newer RN releases for layout/interoperability. | Less boilerplate, cleaner optimistic UI updates for mobile mutations (like/bookmark/cart), better error stacks, unified mental model between React Web & React Native. | Third-party UI kits pinning legacy React peer deps or relying on deprecated `defaultProps` / string refs / `propTypes` break on upgrade. Audit `react-test-renderer` migration and peer dependency overrides before jumping. |
+| **Hermes V1 & Static Hermes Roadmap** | **Hermes** is the undisputed default JS engine (JSC split out to community package). **Hermes V1** brings faster bytecode execution, lower memory overhead, and better modern ES support. **Static Hermes** explores **AOT type-specialized compilation** (using Flow/TypeScript type annotations to emit near-native code without dynamic type checks on hot paths). | Noticeably faster TTI / cold start, lower OOM rate on budget Android devices, and a realistic path to closing the JS-vs-native CPU gap for compute-heavy code (parsers, crypto, animations). | AOT/type specialization only shines on **soundly typed** hot loops — dynamic `any`-heavy objects fall back to slow untyped paths. Always ship release builds with **composed Hermes sourcemaps** so Sentry/Crashlytics stack traces stay readable. |
+| **Expo CNG (Prebuild) & EAS Workflows** | **Continuous Native Generation (CNG)** treats `ios/` and `android/` as **ephemeral build artifacts** generated from `app.config.ts` + **Config Plugins** (`npx expo prebuild --clean`), instead of hand-edited git-committed native folders. **EAS Workflows** (`.eas/workflows/*.yml`) unify CI/CD: PR previews, native fingerprint checks, conditional builds vs OTA updates, Maestro E2E, and store submissions. | Upgrades across RN/Expo versions drop from multi-week merge hell to a reproducible plugin diff; zero "works on my Mac Xcode cache" drift; massive CI savings by skipping native rebuilds when `fingerprint` matches. | Writing custom **Config Plugins** has a learning curve — a fragile regex patch against `MainApplication.kt` or `Podfile` can break silently on the next Expo SDK bump. Prefer idempotent Expo mod APIs (`withAndroidManifest`, `withInfoPlist`, `withDangerousMod` only as last resort). |
+| **React Compiler in RN** | Automated build-time memoization compiler analyzing component/hook dataflow to insert fine-grained memoization — eliminating most manual `useMemo`, `useCallback`, and `React.memo`. | Dramatically reduces accidental re-renders in deep RN lists/cards and removes stale-dependency bugs without verbose boilerplate. | **Strict Rules of React required!** Components that mutate props/refs during render or cheat effect dependencies get skipped or expose latent bugs. It also does *not* replace **virtualization** (`FlashList`) or moving gestures onto the UI thread (**Reanimated worklets**). |
+| **Android 16 KB Page-Size Compliance** | Google Play requires all apps/updates targeting **Android 15+ (API 35+)** to support **16 KB memory page sizes** on 64-bit devices (baseline enforcement **Nov 1, 2025**, extension window up to May 31, 2026). Legacy 4 KB-aligned `.so` native binaries crash on 16 KB devices and block Play Store releases. | Better OS memory efficiency, faster app launch & lower page-fault overhead on modern high-RAM Android devices. | **One stale third-party `.so` library blocks your entire release!** Upgrading RN alone (`0.77+`, **NDK r28+**, **AGP 8.5.1+**) fixes core, *but* you must audit every native dependency (maps, BLE, audio, SQLite, analytics) inside the final `.aab`/`.apk` via `zipalign`/ELF alignment checks. |
+
+```
+[Old Architecture (Legacy Bridge)]             [New Architecture (Bridgeless + JSI)]
+JS (Hermes) ─JSON serialize─► Async Queue      JS (Hermes V1) ══ direct C++ pointer (JSI) ══► TurboModules (lazy)
+Native UI   ◄─JSON parse────  Main Thread      React 19 Fiber ══ shared Shadow Tree ═══════► Fabric Renderer (sync)
+                                               Codegen (TS/Flow specs → C++/ObjC/Kotlin type-safe interfaces)
+```
+
+---
+
+### G.2 10 Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+#### Q1: "Explain the New Architecture vs Legacy Bridge. Why did React Native actually rewrite it?"
+- **60-Second Answer:**
+  "The legacy Bridge forced *every* JS-to-Native call through an **asynchronous, JSON-serialized message queue**. That caused three fatal flaws: (1) high-frequency work like scrolling or gestures lagged behind JSON parsing; (2) you couldn't synchronously measure layout (`measure()`) or call a native value directly, causing 1-frame visual flickers; and (3) startup initialized *all* native modules eagerly. The New Architecture replaces the Bridge with **JSI** (direct C++ `HostObject` references with zero serialization), **TurboModules** (lazy-loaded native modules), **Fabric** (a synchronous C++ Shadow Tree renderer compatible with React 19 concurrency), and **Codegen** (compile-time type-safe bindings from TypeScript/Flow specs)."
+- **3-Minute Deep-Dive Extension:**
+  "Two nuances interviewers love: first, **JSI doesn't magically run JS faster** — it removes the *communication tax* between JS and C++/native, which unlocks libraries like `react-native-mmkv` (synchronous reads ~30x faster than `AsyncStorage`) and `Reanimated` (UI-thread worklets). Second, **Fabric unifies UI updates** across platforms with an immutable C++ Shadow Tree shared between the JS thread and UI thread — that enables React 19 **synchronous layout reads** inside `useLayoutEffect`, proper `useTransition` priority scheduling, and **View Flattening** to collapse redundant wrapper `<View>`s so Android/iOS native hierarchies stay shallow. On migration, since RN 0.76+ enables New Arch by default, my playbook is: audit native dependencies with `react-native-directory`, verify `newArch` compatibility + 16 KB `.so` alignment, rely on the interop layer only temporarily while prioritizing migration of hot-path modules (lists, navigation, gestures), and test **release** builds on low-end Android."
+
+#### Q2: "What is Bridgeless Mode, and what breaks when you turn it on?"
+- **60-Second Answer:**
+  "Early New Architecture setups still kept a fallback legacy `Bridge`/`CatalystInstance` alive for timers, error handlers, or unmigrated modules. **Bridgeless Mode** removes the Bridge object entirely — initialization, event loops, TurboModules, Fabric, and exception reporting run directly on the New Architecture runtime via JSI/C++. It improves cold-start time and lowers baseline RAM usage, *but* any third-party library that directly reaches into `ReactContext.getCatalystInstance()`, legacy `RCTBridge`, or `DeviceEventManagerModule` internals crashes immediately."
+- **3-Minute Deep-Dive Extension:**
+  "To migrate safely, I test Bridgeless early in a staging flavor rather than discovering crashes in production: look for runtime `UnsupportedOperationException` / missing module errors in Logcat/Xcode, check native event emitters (`NativeEventEmitter` typed via Codegen instead of legacy global bridge emitters), and ensure Crashlytics/Sentry initialize cleanly with the new error-handler pipeline. Also remember: **OTA (JS bundle) cannot fix a Bridgeless native crash** — always bump your native `fingerprint`/runtimeVersion so older binaries never receive incompatible JS bundles."
+
+#### Q3: "How does Android 16 KB page-size compliance affect React Native apps, and how do you fix a failing build?"
+- **60-Second Answer:**
+  "Historically Android used **4 KB** virtual memory pages. Modern high-RAM Android 15+ devices can run **16 KB** pages for better performance, and Google Play enforces 16 KB support for apps targeting API 35+. Pure JS isn't affected — **native `.so` binaries (C/C++/Rust)** compiled with older NDKs are, because their ELF `LOAD` segments are only 4 KB-aligned, causing immediate launch crashes on 16 KB devices. To fix it, I upgrade to **React Native 0.77+** (and matching Expo SDK), **AGP 8.5.1+**, and **NDK r28+**, then audit the built `.aab`/`.apk` to catch any third-party `.so` library still shipping 4 KB alignment."
+- **3-Minute Deep-Dive Extension:**
+  "My exact CI verification flow before uploading to Play Console:
+  1. Build the release `.aab`/`.apk` and extract every `lib/arm64-v8a/*.so`.
+  2. Inspect ELF segment alignment (using Android Studio's **Analyze APK** or `llvm-readelf -l` / Google's `check_elf_alignment.sh`) — every `LOAD` segment must show `Align 0x4000` (16384), *not* `0x1000` (4096).
+  3. Watch out for **zip alignment** of uncompressed native libraries in the APK/AAB bundle (`android.bundle.enableUncompressedNativeLibs` handled properly by modern AGP 8.5.1+).
+  4. Test on an **Android 15/16 16 KB Emulator image** in CI/QA — if even one vendor SDK (e.g., an abandoned analytics, OCR, or crypto `.so`) fails, either upgrade it, replace it, or recompile from source with `-Wl,-z,max-page-size=16384`."
+
+#### Q4: "How do Hermes V1 and Static Hermes change performance and architecture in React Native?"
+- **60-Second Answer:**
+  "Hermes is optimized specifically for **mobile constraints**: fast cold start, low RAM, and AOT bytecode compilation at build time (`.hbc`) so the phone doesn't waste CPU parsing raw JS text on launch. **Hermes V1** pushes runtime execution, memory efficiency, and modern JS support further. **Static Hermes** takes the next big leap: by leveraging static type annotations (TypeScript/Flow) to perform **AOT type specialization**, it skips repetitive dynamic type checks on hot paths — bringing JS compute closer to native speed."
+- **3-Minute Deep-Dive Extension:**
+  "Where this matters architecturally: previously, if you had a tight math/layout loop or data parser, you *had* to drop down into C++/Swift/Kotlin via JSI or Reanimated worklets. Static Hermes narrows that gap for cleanly typed TypeScript hot paths — **but** garbage-in, garbage-out: objects with `any` types, polymorphic shapes, or hidden-class churn still deoptimize back to dynamic checks. In production debugging, always keep **two separate sourcemap concepts** straight: Metro sourcemap → Hermes compiler **composed sourcemap** (`.hbc.map`), uploaded alongside `.dSYM` (iOS) and R8 `mapping.txt` + `.so` symbols (Android) in CI."
+
+#### Q5: "Explain Expo CNG (Prebuild) & EAS Workflows vs Bare Workflow with committed `ios/` and `android/` folders."
+- **60-Second Answer:**
+  "With **Expo CNG (Continuous Native Generation)**, you *don't* commit `ios/` and `android/` to git — they are generated deterministically from `app.config.ts` and **Config Plugins** via `npx expo prebuild --clean`. Upgrading React Native or adding a native permission becomes a clean declarative diff instead of fighting 400-line Xcode `pbxproj` and Gradle merge conflicts. Combined with **EAS Workflows**, CI automatically computes a **native `fingerprint`** on every PR: if only JS changed, it ships an instant **EAS Update (OTA)**; if native code/plugins changed, it triggers a full **EAS Build**."
+- **3-Minute Deep-Dive Extension:**
+  "When *not* to use pure CNG? Rarely in greenfield apps, *but* brownfield apps (embedding RN inside a massive existing iOS/Android native app with custom Bazel/Buck build systems or heavy bespoke Swift/Kotlin modules) often keep committed native folders or isolate RN as a versioned AAR/XCFramework. For CNG teams, the #1 discipline rule is: **never hand-edit `ios/` or `android/` directly** (it gets wiped on next prebuild). Write idempotent Config Plugins using Expo's structured mods (`withInfoPlist`, `withAndroidManifest`, `withAppBuildGradle`), keep secrets out of `app.json` (use EAS Secrets / env), and gate Maestro E2E tests against the **release** binary inside `.eas/workflows/`."
+
+#### Q6: "Does React Compiler make `FlashList` and `Reanimated` obsolete?"
+- **60-Second Answer:**
+  "**No — they solve completely different bottlenecks.** React Compiler auto-memoizes *JavaScript re-renders* inside your React tree (replacing most manual `useMemo`/`useCallback`/`React.memo`). **`FlashList`** solves **memory & native view recycling** for large scrolling lists (rendering ~12 recycled cells instead of mounting 1,000 native views). **`Reanimated`** solves **thread contention** by executing gesture/scroll animations as `'worklet'` functions directly on the **UI thread at 60/120 fps**, completely bypassing the JS thread even if JS is paused on GC or JSON parsing."
+- **3-Minute Deep-Dive Extension:**
+  "What React Compiler *does* break is code that violates the **Rules of React** — mutating an array/object in place during render, reading `.current` ref values during render, or hiding side effects inside `useMemo`. I roll it out incrementally: run `eslint-plugin-react-compiler` (or healthcheck) in CI first, opt-in per directory/feature with annotation mode if needed, verify JS frame drops with **React DevTools Profiler / Flashlight**, and watch specifically for stale memoization bugs in third-party components that don't expose clean immutable props."
+
+#### Q7: "What React 19 features actually matter in day-to-day React Native apps?"
+- **60-Second Answer:**
+  "Four practical wins: (1) **`ref` as a normal prop** — dramatically cleaner design-system components (`Input`, `Button`, `BottomSheet`) with no `forwardRef` wrapping hell. (2) **`useOptimistic`** — instant UI feedback for likes, toggles, chat sends, or cart updates on flaky cellular connections, rolling back automatically if the server mutation fails. (3) **`useActionState`** — unified pending/error/result state for form submits. (4) **`use()`** — cleaner unwrapping of promises inside `<Suspense>` boundaries and conditional context reads."
+- **3-Minute Deep-Dive Extension:**
+  "Mobile caveat with **`useOptimistic`**: never confuse optimistic UI with **offline persistence**. On a subway tunnel connection, an optimistic state that vanishes on app kill feels buggy — for critical writes (inspections, field orders, payments), back it with an **idempotent persistent mutation queue** (MMKV/SQLite + TanStack Query `networkMode: 'offlineFirst'` + client-generated UUID `Idempotency-Key`). Also watch the test migration: `react-test-renderer` deprecation pushes teams toward **React Native Testing Library** + **Maestro** against release builds."
+
+#### Q8: "A React Native app feels sluggish on a mid-tier Android phone (but buttery on iPhone 15 Pro). How do you debug and fix it?"
+- **60-Second Answer:**
+  "Always debug on a **release build on a real mid-tier Android device** (never Simulator/debug mode, where dev menu & unoptimized JS lie). I split the problem into **cold start vs JS thread vs UI thread vs memory**:
+  1. Measure startup/FPS with **Flashlight** or **Perfetto / Android Studio Profiler**.
+  2. Fix **JS thread stalls** (unnecessary re-renders, big synchronous JSON/storage reads → move to **MMKV** & `inlineRequires: true`).
+  3. Fix **lists** (`FlatList` → **`FlashList`** with accurate `estimatedItemSize` + `getItemType` + CDN-resized images via `expo-image`).
+  4. Move **gestures/animations** to **Reanimated `'worklet'`** on the UI thread."
+- **3-Minute Deep-Dive Extension:**
+  "Why does iOS hide Android pain? Apple's single-core A-series CPU is **2–3x faster** than a budget Snapdragon/MediaTek Android core, and Android's native `View` inflation + `RecyclerView` recycling costs are much steeper than iOS `UIView`. Classic Android-only killers I always check first: (a) **oversized remote images** (loading a 4000×3000 JPEG into a 120×120 thumbnail card explodes native bitmap RAM → **OOM crash**); (b) missing **`keyExtractor` / unstable inline closures** inside list rows; (c) **too many nested shadows/elevations** causing GPU overdraw; (d) running **Hermes accidentally disabled** in a custom Gradle productFlavor."
+
+#### Q9: "How do you design a safe, zero-downtime OTA (Over-The-Air) update strategy?"
+- **60-Second Answer:**
+  "OTA (EAS Update / CodePush-equivalent) is a superpower *and* a loaded gun — you can fix a critical JS bug in 10 minutes, or brick 100% of users on launch. My three non-negotiable guardrails: (1) **Strict `nativeFingerprint` / `runtimeVersion` gating** so a JS bundle calling a new TurboModule can *never* download onto an older store binary; (2) **Code-signing (Ed25519)** so a compromised CDN can't push malicious JS; (3) **Staged rollout + crash-loop rollback** (1% → 10% → 50% → 100%, auto-revert to previous embedded bundle if app crashes before marking update healthy)."
+- **3-Minute Deep-Dive Extension:**
+  "Also respect **App Store / Play Store policies**: OTA is strictly for **JS/assets bugfixes and UI copy/logic tweaks** that don't fundamentally alter the app's primary purpose or bypass review. And UX matters: **never force-reload mid-checkout or mid-form!** Use the default pattern: download silently in the background on launch, apply on the **next cold restart** — reserve immediate `reloadAsync()` strictly for critical security/crash hotfixes behind a clear user-facing modal. Finally, track `bundleId` / `updateId` inside Sentry tags on every crash so you immediately know whether a regression came from the embedded store binary or an OTA patch."
+
+#### Q10: "How do you architect Offline-First Mobile Sync without data loss or duplicate payments?"
+- **60-Second Answer:**
+  "Separate **read caching** from **durable write queuing**. For reads, use a stale-while-revalidate layer (TanStack Query persisted to **MMKV** or **SQLite**). For writes, persist every offline mutation into a **FIFO SQLite outbox table** with a client-generated **UUID `Idempotency-Key`**, logical timestamp/version, and retry state. When connectivity returns (`NetInfo` + actual health probe, not just 'Wi-Fi connected'!), drain the queue sequentially with **exponential backoff + jitter** — and handle `409 Conflict` explicitly."
+- **3-Minute Deep-Dive Extension:**
+  "The #1 hidden trap in mobile networking is **captive portals / 'connected without internet'**: `NetInfo.isConnected === true` lies at airports and hotels! Always treat the outbox drain as opportunistic and handle timeouts cleanly. For **conflict resolution**, choose explicitly per domain entity: *Last-Write-Wins (LWW)* is fine for user settings/notes; *server-authoritative merge / CRDT* for collaborative docs; and *explicit user prompt (`409 Conflict`)* for financial, booking, or inventory state. **Never** run automatic blind retries on non-idempotent payment endpoints without an `Idempotency-Key` verified on the backend!"
+
+---
+
+### G.3 6 Interviewer Follow-Up Trap Chains
+
+1. **New Architecture & Interop Trap**
+   - *Initial Q:* "We upgraded to RN 0.77 and New Architecture is enabled. Everything builds — are we fully on Fabric and TurboModules?"
+   - *Trap Follow-Up 1:* "Our custom map SDK still draws slowly and flickers during resize. Why didn't Fabric fix it?"
+   - *Trap Follow-Up 2:* "Wait — if it compiles and runs, why not leave the interop layer forever?"
+   - *Winning Answer:* "No! Building cleanly on RN 0.76+/0.77+ often means your app is running older libraries through the **Legacy Interop Layer**. That map SDK is still going through the compatibility shim instead of native Fabric C++ layout/TurboModule JSI, which is why resize flickers persist. Leaving interop forever blocks **Bridgeless-only upgrades (RN 0.80+)**, hides subtle memory leaks/shadow-tree mismatches, and increases maintenance/crash risk whenever React Native removes deprecated compatibility paths."
+
+2. **Android 16 KB Page-Size Hidden `.so` Trap**
+   - *Initial Q:* "We upgraded React Native from 0.74 to 0.78 and bumped `targetSdkVersion` to 35. We're 16 KB compliant now, right?"
+   - *Trap Follow-Up 1:* "Google Play still rejected our `.aab` with a 16 KB alignment error. How is that possible?"
+   - *Trap Follow-Up 2:* "The failing `.so` belongs to an abandoned third-party SDK with no updates. What are your options?"
+   - *Winning Answer:* "Upgrading RN only fixes **core React Native's** `.so` binaries — *every* native `.so` inside your APK/AAB (including transitive vendor SDKs!) must be 16 KB-aligned. Use **Android Studio → Analyze APK** or `llvm-readelf -l` on `lib/arm64-v8a/*.so` to pinpoint the exact offender. For an abandoned SDK, your concrete options are: (1) check if it's even still needed and remove/replace it with a maintained alternative (usually fastest and safest); (2) if open-source, fork and recompile with **NDK r28+** / `-Wl,-z,max-page-size=16384`; or (3) request the vendor's updated artifact (and use Play's temporary extension only as a short bridge while shipping the replacement)."
+
+3. **React Compiler vs `FlashList` Trap**
+   - *Initial Q:* "We turned on React Compiler, so we deleted all `useCallback`, `useMemo`, and switched back from `FlashList` to `ScrollView` with `.map()` for a 500-item feed. Good move?"
+   - *Trap Follow-Up 1:* "Why is our app crashing with OOM on a 4 GB Android phone even though React DevTools shows zero wasted re-renders?"
+   - *Trap Follow-Up 2:* "Then we switched to `FlashList` and items randomly show the *previous* item's image for half a second while scrolling. Fix?"
+   - *Winning Answer:* "React Compiler only optimizes **JS re-renders** — `ScrollView.map()` still mounts **all 500 native views and bitmaps simultaneously**, blowing past Android's RAM limit! Switch back to **`FlashList`** (with accurate `estimatedItemSize` and `getItemType` for heterogeneous rows). The flickering stale image happens because `FlashList` **recycles native views** — reset local/image state using **`recyclingKey={item.id}`** (on `expo-image`) and never store item-specific ephemeral state in local `useState` without resetting on `item.id` change."
+
+4. **OTA Update Crash-Loop Trap**
+   - *Initial Q:* "We pushed a tiny hotfix via EAS Update / OTA. Two minutes later, 100% of users crash immediately on launch!"
+   - *Trap Follow-Up 1:* "The fix was pure TypeScript! Why did it crash?"
+   - *Trap Follow-Up 2:* "Even worse — users can't download your *rollback* OTA because they crash before the JS updater runs! How do you prevent that permanently?"
+   - *Winning Answer:* "Two classic causes: either the JS referenced a new native TurboModule/method missing in older store binaries (no **`nativeFingerprint` / `runtimeVersion` mismatch protection**), or a top-level import threw synchronously during module evaluation before React mounted. To prevent a **dead-on-launch OTA lock**, always implement **native-level crash-loop rollback**: the native boot wrapper checks if the previous launch crashed before calling `markUpdateHealthy()` — if so, it **automatically falls back to the embedded store bundle** on the next launch without needing JS to boot!"
+
+5. **Expo CNG Drift Trap**
+   - *Initial Q:* "To fix an urgent iOS push notification bug, a developer edited `ios/MyApp/AppDelegate.mm` directly and opened a PR."
+   - *Trap Follow-Up 1:* "Wait — it passed local Xcode builds! Why did the EAS production build still fail to receive pushes?"
+   - *Trap Follow-Up 2:* "How do you enforce this so it never happens again?"
+   - *Winning Answer:* "Because under **Expo CNG (Prebuild)**, `ios/` and `android/` are ephemeral and **regenerated fresh from `app.config.ts` + Config Plugins** on EAS Build — manual edits inside generated folders get wiped out (and shouldn't even be tracked in git!). Fix it properly by encoding the change as an idempotent **Config Plugin** (`withAppDelegate` / `withEntitlementsPlist`), add `ios/` and `android/` to `.gitignore`, and run `npx expo prebuild --clean` inside PR CI to catch missing plugin wiring immediately."
+
+6. **Security & Cert Pinning Trap**
+   - *Initial Q:* "Our fintech RN app pins our API server's exact leaf TLS certificate for security."
+   - *Trap Follow-Up 1:* "Your DevOps team rotated the TLS cert early at 2 AM — and 100% of mobile users can't log in. What went wrong?"
+   - *Trap Follow-Up 2:* "How do you implement cert pinning *safely* so you never brick the app?"
+   - *Winning Answer:* "Pinning the **leaf certificate** guarantees a self-inflicted outage every renewal/emergency rotation (and OTA can't fix native pinning if the app can't even connect!). Always pin the **SPKI (Subject Public Key Info) hash** of the **intermediate CA + at least one offline backup key** generated ahead of time, include a **pin expiration date / kill-switch TTL** (so very old un-updated binaries don't permanently brick), and coordinate cert-rotation timelines between Infra and Mobile release trains."
+
+---
+
+### G.4 Leveling / Bar-Raiser Rubric (Mid vs Senior vs Staff)
+
+| Dimension | Mid-Level (L4) — Solid | Senior (L5) — Strong Hire | Staff (L6+) — Bar-Raiser | Reject Signal (Any Level) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Architecture & Runtime** | Knows RN runs JS + native UI and New Arch replaces Bridge. | Explains **JSI, Fabric, TurboModules, Codegen, Bridgeless Mode**, and React 19 ergonomics with real trade-offs. | Guides multi-quarter legacy→New Arch migrations, evaluates **Hermes V1 / Static Hermes**, brownfield vs greenfield boundaries. | Describes Bridge JSON queue as "how modern RN works"; treats JSI as "faster JS engine". |
+| **Performance** | Knows `FlatList`/`FlashList` and memoization basics. | Debugs **release Android** builds via Perfetto/Flashlight; isolates JS vs UI thread vs memory; writes Reanimated worklets & proper `recyclingKey`. | Establishes automated perf budgets (cold start p90, dropped frames, RAM cap) and catches Android-only regressions in CI. | Only tests on iPhone Simulator in Debug mode; blames JS for OOM caused by unresized images or `ScrollView.map()`. |
+| **Build, Release & Compliance** | Uses Expo or Xcode/Gradle to cut builds. | Masters **CNG/Config Plugins**, **EAS Workflows**, **`nativeFingerprint` OTA gating**, and **Android 16 KB `.so` verification**. | Architects zero-downtime release trains (staged rollouts, signed OTA with native rollback watchdog, crash symbolication pipelines). | Hand-edits generated `ios/`/`android/` under CNG; skips 16 KB third-party `.so` audit; leaf-cert pinning with no backup. |
+| **Data & Offline** | Uses fetch/TanStack Query + basic error handling. | Designs durable SQLite/MMKV outbox queue, `Idempotency-Key`, backoff/jitter, and explicit `409 Conflict` UX. | Handles auth refresh storms (single-flight lock), key rotation, cross-device sync semantics, and telemetry correlation. | Blindly retries non-idempotent payments; trusts `NetInfo.isConnected` as proof of real internet. |
+
+---
+
+### G.5 Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A)
+
+1. **Q:** In which React Native release did the New Architecture become enabled by default? → **A:** **RN 0.76** (late 2024), with legacy deprecation completing across 0.80–0.82.
+2. **Q:** What are the 4 pillars of the New Architecture? → **A:** **JSI, Fabric, TurboModules, and Codegen.**
+3. **Q:** What does **Bridgeless Mode** remove? → **A:** The legacy `Bridge` / `CatalystInstance` entirely (not even kept as a fallback).
+4. **Q:** Does JSI run JavaScript faster? → **A:** No — it removes the **JSON serialization/async bridge overhead** between JS and C++/native.
+5. **Q:** Key difference between Hermes V1 and Static Hermes? → **A:** Hermes V1 refines runtime/bytecode perf; **Static Hermes** adds **AOT type-specialized compilation** to skip dynamic type checks on typed hot loops.
+6. **Q:** What RN version added core Android 16 KB page-size support? → **A:** **RN 0.77+** (paired with **NDK r28+** and **AGP 8.5.1+**).
+7. **Q:** Google Play's baseline deadline for Android 16 KB page-size support (API 35+)? → **A:** **November 1, 2025** (with extension options up to May 31, 2026).
+8. **Q:** What ELF alignment value must every 64-bit `.so` `LOAD` segment have for 16 KB compliance? → **A:** **`0x4000`** (16384 bytes), *not* `0x1000` (4096).
+9. **Q:** What React 19 change removes `forwardRef` boilerplate in RN design systems? → **A:** **`ref` is passed as a regular prop.**
+10. **Q:** What does `useOptimistic` solve (and NOT solve)? → **A:** Instant optimistic UI during async mutations; does **NOT** provide offline persistence across app restarts.
+11. **Q:** What does React Compiler replace — and what does it NOT replace? → **A:** Replaces most manual `useMemo`/`useCallback`/`React.memo`; does **NOT** replace `FlashList` recycling or Reanimated UI-thread worklets.
+12. **Q:** Fix for stale flickering images when scrolling a `FlashList`? → **A:** Pass **`recyclingKey={item.id}`** (e.g., on `expo-image`) and reset recycled component state cleanly.
+13. **Q:** Why keep `ios/` and `android/` out of git in Expo CNG? → **A:** They are **ephemeral generated artifacts** built from `app.config.ts` + **Config Plugins** (`npx expo prebuild --clean`).
+14. **Q:** How do EAS Workflows decide between a full native build vs an OTA update? → **A:** By comparing the app's **native `fingerprint` / `runtimeVersion`**.
+15. **Q:** Why must OTA updates be **Ed25519-signed** with a **native crash-loop rollback**? → **A:** Prevents supply-chain JS tampering and saves users from being permanently bricked if a bad bundle crashes before JS boots.
+16. **Q:** Exact 3 artifacts to upload to Sentry/Crashlytics for readable RN production stack traces? → **A:** **Composed Hermes sourcemap** (`.hbc.map`), iOS **`.dSYM`**, Android R8 **`mapping.txt`** (+ `.so` debug symbols).
+17. **Q:** Why never pin a TLS **leaf** certificate in a mobile app? → **A:** Early cert rotation instantly bricks every installed binary — pin **intermediate SPKI hash + backup key + TTL**.
+18. **Q:** What does `inlineRequires: true` in Metro improve? → **A:** **Cold-start time / TTI** by deferring module evaluation until first `require()`.
+19. **Q:** Why prefer **Maestro** over **Detox** for many RN teams in 2025–2026? → **A:** Zero native test-harness rebuild, declarative YAML, resilient auto-waiting, runs straight against **release** `.apk`/`.app` builds.
+20. **Q:** Why does `NetInfo.isConnected === true` lie in offline-first sync? → **A:** Captive portals / dead upstream routers report connected Wi-Fi with zero internet — back off and retry safely with **`Idempotency-Key`**.
+
+---
+
+### G.6 Production Code & Config Patterns (2025–2026 Interview Whiteboard Reference)
+
+#### 1. Type-Safe Codegen Spec for a TurboModule (`NativeBiometrics.ts`)
+```ts
+import type { TurboModule } from 'react-native';
+import { TurboModuleRegistry } from 'react-native';
+
+export interface Spec extends TurboModule {
+  // Synchronous JSI read — zero async bridge roundtrip!
+  isHardwareSupported(): boolean;
+  // Async promise for biometric OS prompt
+  authenticate(reason: string): Promise<boolean>;
+}
+
+// Lazy-loaded on first call — does NOT slow down app cold start
+export default TurboModuleRegistry.getEnforcing<Spec>('NativeBiometrics');
+```
+
+#### 2. `expo-build-properties` for Android 15/16 & 16 KB Page-Size Readiness (`app.config.ts`)
+```ts
+import type { ExpoConfig } from 'expo/config';
+
+const config: ExpoConfig = {
+  name: 'PropPulse',
+  slug: 'proppulse',
+  runtimeVersion: {
+    policy: 'fingerprint', // Auto-gates OTA updates against native binary changes!
+  },
+  updates: {
+    url: 'https://u.expo.dev/<project-id>',
+    checkAutomatically: 'ON_LOAD',
+    fallbackToCacheTimeout: 0, // Never block cold start waiting on OTA network check!
+  },
+  plugins: [
+    [
+      'expo-build-properties',
+      {
+        android: {
+          compileSdkVersion: 35,
+          targetSdkVersion: 35,
+          minSdkVersion: 24,
+          ndkVersion: '28.0.12433566', // NDK r28+ emits 16 KB aligned .so segments
+          enableProguardInReleaseBuilds: true,
+        },
+        ios: {
+          deploymentTarget: '15.1',
+          useFrameworks: 'static',
+        },
+      },
+    ],
+  ],
+};
+
+export default config;
+```
+
+#### 3. Verifying Android 16 KB ELF Alignment in CI (Shell Snippet)
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+AAB_OR_APK="${1:?Pass path to .aab or .apk}"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+unzip -q "$AAB_OR_APK" '*/arm64-v8a/*.so' -d "$TMP_DIR" 2>/dev/null \
+  || unzip -q "$AAB_OR_APK" 'lib/arm64-v8a/*.so' -d "$TMP_DIR"
+
+FAIL=0
+while IFS= read -r so_file; do
+  # Every LOAD segment must be aligned to 2**14 (16384 = 0x4000) or higher
+  if llvm-readelf -l "$so_file" | awk '/LOAD/ {print $NF}' | grep -vqE '0x(4000|8000|10000)'; then
+    echo "FAIL (not 16 KB aligned): $(basename "$so_file")"
+    FAIL=1
+  else
+    echo "OK   (16 KB aligned):     $(basename "$so_file")"
+  fi
+done < <(find "$TMP_DIR" -name '*.so')
+
+exit "$FAIL"
+```
+
+#### 4. EAS Workflow: Smart Fingerprint Check → OTA Update vs Full Native Build (`.eas/workflows/release.yml`)
+```yaml
+name: Smart Release Pipeline
+
+on:
+  push:
+    branches: ['main']
+
+jobs:
+  fingerprint:
+    type: fingerprint
+
+  check_existing_android:
+    needs: [fingerprint]
+    type: get-build
+    params:
+      platform: android
+      profile: production
+      fingerprint_hash: ${{ needs.fingerprint.outputs.android_fingerprint_hash }}
+
+  build_android:
+    needs: [check_existing_android]
+    if: ${{ !needs.check_existing_android.outputs.build_id }}
+    type: build
+    params:
+      platform: android
+      profile: production
+
+  publish_ota:
+    needs: [check_existing_android]
+    # Native binary already exists with matching fingerprint — ship JS OTA in ~60s!
+    if: ${{ needs.check_existing_android.outputs.build_id }}
+    type: update
+    params:
+      branch: production
+      message: 'Automated OTA update'
+```
+
+#### 5. React 19 `ref` as Prop + `useOptimistic` Toggle (No `forwardRef` Boilerplate)
+```tsx
+import { useOptimistic, useTransition } from 'react';
+import { Pressable, Text, type View } from 'react-native';
+
+type FavoriteButtonProps = {
+  ref?: React.Ref<View>; // React 19: ref is just a normal prop!
+  listingId: string;
+  initialSaved: boolean;
+  onToggle: (id: string, next: boolean) => Promise<boolean>;
+};
+
+export function FavoriteButton({ ref, listingId, initialSaved, onToggle }: FavoriteButtonProps) {
+  const [isPending, startTransition] = useTransition();
+  const [optimisticSaved, setOptimisticSaved] = useOptimistic(initialSaved);
+
+  const handlePress = () => {
+    const next = !optimisticSaved;
+    startTransition(async () => {
+      setOptimisticSaved(next); // Paints immediately on tap
+      await onToggle(listingId, next);
+      // If server rejects or throws, React automatically reconciles back to initialSaved
+    });
+  };
+
+  return (
+    <Pressable ref={ref} disabled={isPending} onPress={handlePress} accessibilityRole="button">
+      <Text>{optimisticSaved ? 'Saved' : 'Save'}</Text>
+    </Pressable>
+  );
+}
+```
+
+#### 6. High-FPS `FlashList` + `expo-image` Recycling Pattern
+```tsx
+import { FlashList } from '@shopify/flash-list';
+import { Image } from 'expo-image';
+import { Text, View } from 'react-native';
+
+type FeedItem = { id: string; type: 'compact' | 'hero'; title: string; thumbUrl: string };
+
+export function ListingsFeed({ items }: { items: FeedItem[] }) {
+  return (
+    <FlashList
+      data={items}
+      keyExtractor={(item) => item.id}
+      estimatedItemSize={120}
+      getItemType={(item) => item.type} // Separate recycle pools prevent layout thrash!
+      renderItem={({ item }) => (
+        <View style={{ flexDirection: 'row', padding: 12 }}>
+          <Image
+            // CRITICAL: stops recycled cells from flashing the previous listing's photo!
+            recyclingKey={item.id}
+            source={{ uri: `${item.thumbUrl}?w=240&q=80` }} // Match rendered size × PixelRatio
+            style={{ width: 80, height: 80, borderRadius: 8 }}
+            cachePolicy="memory-disk"
+          />
+          <Text numberOfLines={2} style={{ flex: 1, marginLeft: 12 }}>
+            {item.title}
+          </Text>
+        </View>
+      )}
+    />
+  );
+}
+```
+
+#### 7. Reanimated Worklet Running 120 FPS on the UI Thread (Zero JS Thread Blocking)
+```tsx
+import Animated, { useAnimatedScrollHandler, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+
+export function CollapsingHeader({ scrollContent }: { scrollContent: React.ReactNode }) {
+  const scrollY = useSharedValue(0);
+
+  // 'worklet' executes purely on the UI thread — immune to JS GC pauses!
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollY.value = event.contentOffset.y;
+    },
+  });
+
+  const headerStyle = useAnimatedStyle(() => ({
+    opacity: Math.max(0, 1 - scrollY.value / 160),
+    transform: [{ translateY: -Math.min(scrollY.value * 0.4, 60) }],
+  }));
+
+  return (
+    <>
+      <Animated.View style={headerStyle} />
+      <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16}>
+        {scrollContent}
+      </Animated.ScrollView>
+    </>
+  );
+}
+```
+
+#### 8. Offline-First Outbox Queue Drain Guard (Idempotency + Backoff + Jitter)
+```ts
+export async function drainOutboxItem(item: {
+  id: string;
+  endpoint: string;
+  payload: unknown;
+  idempotencyKey: string;
+  attempts: number;
+}) {
+  const res = await fetch(item.endpoint, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      // Guarantees zero duplicate charges/bookings even on flaky cellular retries
+      'Idempotency-Key': item.idempotencyKey,
+    },
+    body: JSON.stringify(item.payload),
+  });
+
+  if (res.ok) return { status: 'DONE' as const };
+  if (res.status === 409) return { status: 'CONFLICT' as const }; // Surface to user UI
+  if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+    return { status: 'FATAL' as const }; // Never retry deterministic 4xx bugs!
+  }
+
+  // Exponential backoff + jitter prevents thundering herd when cellular signal returns
+  const baseMs = Math.min(1000 * 2 ** item.attempts, 30_000);
+  const jitterMs = Math.random() * 500;
+  return { status: 'RETRY' as const, nextRetryInMs: baseMs + jitterMs };
+}
+```
+
+---
+
+### G.7 Metro Bundler & Startup Tuning Checklist (2025–2026)
+
+| Knob | File | What It Fixes | Caution |
+| :--- | :--- | :--- | :--- |
+| **`inlineRequires: true`** | `metro.config.js` | Cuts cold-start TTI by deferring module evaluation until first `require()`. | Can hide import-order side-effect bugs (test release build!). |
+| **Hermes enabled (all flavors)** | `gradle.properties` / `Podfile` | Pre-compiled `.hbc` bytecode, lower RAM, faster startup. | Audit custom staging/QA product flavors so none silently flip it off. |
+| **Tree-shake heavy barrels** | App code + ESLint | Avoid `import { icon } from 'huge-lib'` if bundler pulls all 2,000 icons. | Measure actual bundle diff with `source-map-explorer` / Expo Atlas. |
+| **Keep splash screen short** | `expo-splash-screen` | Paint cached shell immediately; never block launch on 3 chained APIs. | Pair with skeleton placeholders + stale-while-revalidate query cache. |
+| **`freezeOnBlur: true`** | React Navigation | Suspends background tab/stack re-renders while user is on another screen. | Don't enable on screens that rely on background layout effects. |
+
+---
+
+### G.8 Final 10-Minute Pre-Interview Debugging Playbook (Speak This Out Loud)
+
+When asked *"Our React Native app is slow / crashing on Android — how do you debug it?"*, use this **exact 5-step sequence**:
+
+1. **Reproduce on a Real Release Build (30 sec):**
+   - Never diagnose perf on iOS Simulator or Debug mode (`__DEV__`, dev client, unoptimized JS, missing R8/Hermes). Test a **release build on a mid-tier Android device** (e.g., 4–6 GB RAM, Snapdragon 6-series).
+2. **Classify the Failure Domain (60 sec):**
+   - **JS Thread Drop:** Re-render storm, synchronous storage/JSON parse, heavy regex/date formatting inside list rows.
+   - **UI Thread Drop:** Non-worklet animations, un-flattened deep shadow hierarchies, heavy GPU overdraw.
+   - **Memory / OOM:** Unresized remote images (`4000×3000` into `80×80` card), `ScrollView.map()` instead of `FlashList`, retained listeners/timers after unmount.
+   - **Native Crash / Compliance:** Unaligned 4 KB `.so` on 16 KB Android 15+ device, Bridgeless `getCatalystInstance()` call, missing permission/Proguard keep rule.
+3. **Measure With the Right Tool (45 sec):**
+   - **Perfetto / Android Studio Profiler** for frame/UI/CPU attribution; **Flashlight** for automated Android FPS scoring; **React DevTools Profiler** for wasted JS commits; **Sentry/Crashlytics** with composed `.hbc.map` + `.dSYM` + `mapping.txt` + `.so`.
+4. **Fix & Verify Against Baseline (30 sec):**
+   - Apply one targeted change at a time, re-measure p90 cold start / dropped frame % / peak RAM on the same device.
+5. **Lock In Guardrails (15 sec):**
+   - Add Maestro release-build E2E smoke test + 16 KB `.so` alignment CI check + `nativeFingerprint` OTA gate.
+
+```
+[Report: "Android app freezes & crashes"]
+   │
+   ├─► Release build on real mid-tier Android (never Debug / Simulator)
+   ├─► Triage: JS thread? │ UI thread? │ OOM / Images? │ Native .so / Bridgeless?
+   ├─► Profile: Flashlight / Perfetto / React Profiler / Symbolicated Crashlytics
+   ├─► Fix: FlashList+recyclingKey │ Reanimated worklet │ MMKV │ NDK r28+ 16KB
+   └─► Guardrail: EAS Workflow fingerprint + CI 16KB ELF check + Maestro release E2E
+```
+
+---
+
+### G.9 Common React Native Interview Misconceptions (Instant Credibility Boosters)
+
+- **Misconception 1:** *"JSI makes JavaScript execution faster."*
+  → **Reality:** JSI removes the **asynchronous JSON Bridge serialization tax** between JS and C++/native. Actual JS execution speed comes from **Hermes V1 / Static Hermes** and writing less JS work per frame.
+- **Misconception 2:** *"React Compiler means we don't need `FlashList` or `Reanimated`."*
+  → **Reality:** React Compiler fixes **JS re-render waste** only. It does nothing for **native view recycling / bitmap RAM** (`FlashList`) or **UI-thread 120 fps gesture continuity** (`Reanimated` worklets).
+- **Misconception 3:** *"If a pure TypeScript OTA update passes TypeScript typecheck, it's safe to push to all users."*
+  → **Reality:** If the JS calls a new native TurboModule/method or expects a new Expo config plugin that isn't present in an older store binary, it crashes instantly at runtime. Gate every OTA strictly by **`nativeFingerprint` / `runtimeVersion`**.
+- **Misconception 4:** *"Upgrading React Native to 0.77+ guarantees Google Play 16 KB compliance."*
+  → **Reality:** Core RN is only part of your `.aab`. **One unaligned third-party vendor `.so` binary** (analytics, maps, OCR, BLE, SQLite) will still fail Play Console validation and crash 16 KB devices.
+- **Misconception 5:** *"Checking `NetInfo.isConnected` before retrying an offline write is enough."*
+  → **Reality:** Captive portals and dead upstream routers report `isConnected === true`. Real offline resilience requires a **persistent SQLite outbox**, **`Idempotency-Key`**, **exponential backoff + jitter**, and explicit **`409 Conflict`** handling.

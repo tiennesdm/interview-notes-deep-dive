@@ -1306,3 +1306,441 @@ VPC: 10.20.0.0/16 (65,536 IPs — never overlap with corp VPN or peered VPCs!)
 ```
 
 **Cost & Resilience Note:** Deploy **1 NAT Gateway per AZ** so an AZ outage never drops egress for surviving AZs, AND attach **VPC Gateway Endpoints** for **S3 & DynamoDB** (free!) so large container pulls and backups never pay `$0.045/GB` NAT Gateway data-processing charges!
+
+---
+---
+
+# G. Crack the Interview: 2025–2026 Deep Research Expansion
+
+> **Verified 2025–2026 Platform / SRE Landscape:** Modern Kubernetes platforms converge on **Cilium (eBPF)** for networking/observability, **Karpenter** (and managed variants like EKS Auto Mode / AKS NAP) for sub-minute workload-aware autoscaling, **Kubecost / OpenCost** for FinOps allocation, **GitHub Actions OIDC** federation (zero long-lived cloud keys), **SHA-pinned immutable images + Trivy/SBOM/Cosign** supply-chain security, **ArgoCD + Argo Rollouts / Flagger** progressive delivery, and **multi-window multi-burn-rate** SRE error-budget alerting.
+
+---
+
+## G1. 2025–2026 Modern Shifts & Production Gotchas
+
+| Domain | Legacy Approach | 2025–2026 Production Standard | Production Gotcha Interviewers Test |
+|---|---|---|---|
+| **K8s CNI & Data Plane** | `iptables` + `kube-proxy` + sidecar service mesh | **Cilium (eBPF)** replacing `kube-proxy`, native Hubble observability, L7/DNS policies (vs **Calico** with dual `iptables`/eBPF dataplane, strong multi-tenant policy tiers & BGP). | Both Cilium and Calico have eBPF modes now—never say "Calico is only `iptables`." Real Cilium gotcha: **kernel version requirements** (e.g., 5.10+/6.1+ for newer eBPF/netkit features) and **MTU mismatch** across VXLAN/Geneve overlays dropping large TLS packets silently. |
+| **Node Autoscaling** | Cluster Autoscaler (CA) scaling static ASGs (3–5 min) | **Karpenter** calling EC2/cloud APIs directly (~45–60s), bin-packing right-sized Spot + On-Demand nodes, automated consolidation (`WhenEmptyOrUnderutilized`). | Forgetting **`PodDisruptionBudget`s (PDBs)** or `do-not-disrupt` annotations on stateful/single-replica pods—Karpenter consolidation happily drains them! Also forgetting **`consolidationAfter`** stabilization causes node churn thrashing. |
+| **Kubernetes FinOps** | Monthly cloud bill spreadsheets | **OpenCost / Kubecost** allocating cost per namespace, team, label, and idle/slack waste in real time. | **Requests ≠ Actual Usage** (teams ask for 4 GiB, use 300 MiB → 92% waste). Kubecost attributes *requested* resources by default; you must pair it with **VPA (recommendation mode)** + idle-cost redistribution + S3/DynamoDB VPC Gateway Endpoints (eliminating `$0.045/GB` NAT fees). |
+| **CI/CD Cloud Auth** | Long-lived `AWS_ACCESS_KEY_ID` / JSON service keys in GitHub Secrets | **GitHub Actions OIDC federation** (`id-token: write` → AWS STS `AssumeRoleWithWebIdentity` / GCP WIF / Azure Federated Creds) — zero static secrets. | Overly broad IAM trust policy `sub: repo:org/*:*`! Always lock `sub` to exact repo **and** branch/environment (`repo:org/app:environment:production`) AND pin `aud: sts.amazonaws.com`. |
+| **Container Supply Chain** | Mutable `:latest` or `:v1.2` tags, unverified builds | **Immutable `@sha256:...` digests**, multi-stage/distroless non-root images, **Trivy** CVEs + **Syft/Trivy SBOM (SPDX/CycloneDX)** + **Cosign** keyless signing verified by Kyverno/Gatekeeper. | Base-image CVE drift: an image scanned green Monday fails Friday after a new OpenSSL CVE. You need **continuous registry re-scanning**, not just PR-time scans, plus VEX/severity gating (`CRITICAL`/`HIGH` with fix available) so builds don't drown in unfixable noise. |
+| **DB Schema Migrations** | Locking `ALTER TABLE ... RENAME/DROP` inside app deploy | **Expand-and-contract (parallel change)** multi-release pattern with `lock_timeout` + `statement_timeout` + `CREATE INDEX CONCURRENTLY`. | Running a **destructive migration in the same release** as the app code change makes instant rollback impossible! Expand → backfill → dual-write → switch reads → stop old writes → contract *in a later release*. |
+| **GitOps & Progressive Delivery** | `kubectl apply` from CI; big-bang rolling updates | **ArgoCD / Flux** (pull-based reconciliation + drift detection) + **Argo Rollouts / Flagger** (canary/blue-green with Prometheus/Datadog metric analysis & auto-rollback). | Enabling `selfHeal: true` + `prune: true` without **`ignoreDifferences`** on HPA-managed `spec.replicas` causes ArgoCD and HPA to fight forever! Also `prune: true` on a bad refactor deletes StatefulSets/PVCs unless guarded with `Prune=false` sync-option annotations. |
+| **SRE Alerting & SLOs** | Threshold alerts on CPU > 80% (alert fatigue) | **Error-budget burn-rate alerts** (Google SRE multi-window multi-burn-rate: e.g., 14.4× fast burn over 5m/1h = page; 1× slow burn over 6h/3d = ticket). | Alerting on **a single short window** causes flapping pages at 3 AM for 2-minute blips; requiring *both* long window (sustained) **and** short window (still burning right now) eliminates 90% of false-positive wakeups. |
+
+### Full `kubectl apply` Control-Plane Trace (Draw This on the Whiteboard)
+```
+kubectl apply -f deploy.yaml
+  │
+  ├─ 1. Client-side: reads kubeconfig, merges OpenAPI schema validation, sends PATCH/PUT (or SSA apply)
+  │     over mTLS to kube-apiserver (JWT/client-cert AuthN).
+  │
+  ├─ 2. kube-apiserver Pipeline:
+  │     a) AuthN (X.509 / OIDC / ServiceAccount token)
+  │     b) AuthZ (RBAC — Role/ClusterRole + Binding)
+  │     c) Mutating Admission Webhooks (inject sidecars, defaults, Istio/OPA mutations)
+  │     d) Schema Validation (OpenAPI / CEL ValidatingAdmissionPolicy)
+  │     e) Validating Admission Webhooks (Kyverno / Gatekeeper — policy gates, image digests)
+  │
+  ├─ 3. etcd Persistence (Raft Consensus):
+  │     • Apiserver writes Deployment object to etcd leader.
+  │     • Leader replicates WAL entry to quorum (⌊N/2⌋ + 1 members, e.g., 2 of 3 or 3 of 5).
+  │     • Only AFTER quorum fsync + commit does apiserver return HTTP 200/201 to kubectl!
+  │     • (Watch event pushed to all subscribed informers/controllers via LIST+WATCH cache.)
+  │
+  ├─ 4. Controller Loop (kube-controller-manager):
+  │     • Deployment Controller sees desired spec → creates/updates ReplicaSet.
+  │     • ReplicaSet Controller sees 0/3 Pods → creates 3 Pod objects (nodeName: "") in etcd.
+  │
+  ├─ 5. kube-scheduler (Filter → Score → Reserve → Bind):
+  │     • Watches unscheduled Pods (nodeName == "").
+  │     • FILTER (predicates): Fit resources, nodeSelector, taints/tolerations, affinity, PV zone.
+  │     • SCORE (priorities): LeastAllocated/MostAllocated bin-packing, topology spread, image locality.
+  │     • BIND: Writes Binding (sets spec.nodeName) back through apiserver → etcd.
+  │
+  └─ 6. kubelet Reconciliation (on chosen Worker Node):
+        • Node's kubelet informer sees Pod assigned to its nodeName.
+        • Calls container runtime via CRI (containerd) → pulls image by SHA digest, creates sandbox.
+        • Calls CNI plugin (Cilium/Calico) → allocates IP, attaches veth/netkit + eBPF programs.
+        • Calls CSI driver → mounts Volumes/Secrets/ConfigMaps.
+        • Starts containers, executes startup/readiness/liveness probes, reports PodStatus → apiserver.
+        • Cilium/kube-proxy updates Service EndpointSlice routing so traffic hits Pod ONLY after Ready!
+```
+
+---
+
+## G2. 10 Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+### Script 1: What Happens When You Run `kubectl apply -f deploy.yaml`?
+- **60-Second Answer:**
+  > "`kubectl` sends the manifest over TLS to **`kube-apiserver`**, which runs AuthN, RBAC AuthZ, mutating admission webhooks, schema validation, and validating admission webhooks (like Kyverno/Gatekeeper). Only after validation passes does the apiserver persist the Deployment to **`etcd`**, which commits via **Raft quorum** before returning `200 OK`. From there, Kubernetes is purely event-driven: the **Deployment controller** creates a ReplicaSet, the **ReplicaSet controller** creates Pod objects with no `nodeName`, **`kube-scheduler`** runs Filter and Score phases to bind each Pod to a node, and that node's **`kubelet`** reconciles via CRI (`containerd`), CNI (Cilium/Calico), and CSI to pull the image, attach networking/storage, start containers, and run probes before reporting Ready."
+- **3-Minute Deep-Dive Add-On:**
+  > "Two details distinguish Senior/Staff engineers here: **(1) Controllers never talk directly to each other or to `etcd`**—*every* component watches and mutates state exclusively through `kube-apiserver`'s LIST+WATCH informer caches (resourceVersion bookmarks), which decouples components and scales reads. **(2) Traffic routing is decoupled from container start**—the EndpointSlice controller only marks a Pod as serving once its `readinessProbe` passes, while Cilium programs eBPF sockmap/BPF maps directly (skipping linear O(n) `iptables` chain traversal). For Server-Side Apply (`--server-side`), field ownership is tracked in `managedFields` so conflicts between CI, HPA, and ArgoCD surface explicitly rather than silently clobbering each other."
+
+### Script 2: Cilium (eBPF) vs Calico CNI
+- **60-Second Answer:**
+  > "Both Cilium and Calico now support **eBPF data planes**, so the old 'Cilium = eBPF, Calico = iptables' framing is outdated. The real difference is architecture and open-source scope: **Cilium** is eBPF-native from day one, cleanly replaces `kube-proxy`, includes **Hubble** for real-time eBPF flow/service observability, and gives **L7 (HTTP/gRPC/Kafka) and DNS-aware policies** in open source—making it the default for GKE Dataplane V2, AKS Cilium, and modern greenfield clusters. **Calico** excels when you need mature **BGP hybrid/bare-metal routing**, Windows nodes, or tiered multi-tenant governance policies."
+- **3-Minute Deep-Dive Add-On:**
+  > "At 10,000+ Services, legacy `iptables` evaluates rules linearly on every packet, burning CPU and spiking tail latency during churn. Cilium replaces `kube-proxy` with eBPF hash maps (O(1) lookup) and socket-level load balancing (`BPF sockops`), bypassing redundant netfilter/TCP stack traversals for pod-to-pod traffic. It can even replace sidecar-based service meshes (like Istio's Envoy-per-pod model) using per-node L7 proxies and WireGuard/IPsec transparent encryption + SPIFFE identity—cutting RAM overhead dramatically. Operational caveats I always verify: Linux kernel version parity across node pools, MTU sizing under Geneve/VXLAN encapsulation, and avoiding `conntrack` table exhaustion under bursty short-lived connections."
+
+### Script 3: Karpenter vs Cluster Autoscaler (CA)
+- **60-Second Answer:**
+  > "**Cluster Autoscaler** scales pre-defined cloud node groups (like AWS ASGs), which limits it to fixed instance shapes and takes **3–5 minutes** to provision capacity. **Karpenter** is workload-aware: it inspects unschedulable pending pods directly, picks the optimal right-sized instance from the entire cloud catalog (mixing Spot + On-Demand), calls the EC2/cloud API directly in **45–60 seconds**, and continuously consolidates underutilized nodes to cut cloud spend."
+- **3-Minute Deep-Dive Add-On:**
+  > "To run Karpenter safely in production, I configure four guardrails: **(1) Separate `NodePool`s**—system/critical add-ons (`coredns`, `argocd`, `observability`) on On-Demand with `do-not-disrupt`, stateless APIs on Spot-preferred multi-family pools (diversified across ≥10 instance types so a single Spot pool reclamation doesn't wipe a zone). **(2) Consolidation budgets (`disruption.budgets`)**—limit voluntary disruption to e.g. `10%` at a time and respect PodDisruptionBudgets (`minAvailable`). **(3) `expireAfter` (e.g., `720h`)** for automatic AMI/security patching rotation without manual node-group upgrades. **(4) AWS SQS interruption queue** so Karpenter drains Spot instances gracefully on the 2-minute warning rather than waiting for hard termination."
+
+### Script 4: Kubecost / OpenCost & Kubernetes FinOps
+- **60-Second Answer:**
+  > "I implement FinOps in three loops: **visibility, right-sizing, and rate optimization**. **OpenCost / Kubecost** maps cloud node/disk/LB bills back to Kubernetes namespaces, services, and `team`/`env` labels—splitting active cost from idle slack. Then I fix the #1 waste source (**over-requested CPU/RAM**) using VPA in recommendation mode + Karpenter consolidation. Finally, I layer **rate optimization**: Spot for fault-tolerant workloads, Savings Plans/CUDs for steady baseline, Graviton/ARM64 nodes (~20% better price/perf), and **VPC Gateway Endpoints** for S3/DynamoDB to kill NAT Gateway data-processing charges."
+- **3-Minute Deep-Dive Add-On:**
+  > "Two FinOps traps interviewers love: **(1) Cost-per-request vs total bill**—if total AWS spend jumps 20% while revenue/traffic jumps 80%, unit cost actually *improved*; tie Kubecost metrics to unit economics (`$/1M requests` or `$/tenant`). **(2) Hidden non-compute costs**—cross-AZ data transfer (`$0.01/GB` each way adds up fast in Kafka/microservices; enable **Topology Aware Routing**!), orphaned EBS volumes from deleted StatefulSets, bloated CloudWatch/Datadog custom high-cardinality metrics (e.g., putting `user_id` in Prometheus labels!). Putting a FinOps budget policy into PR reviews (alerting when a deployment increases monthly projected cost >20%) catches waste before merge."
+
+### Script 5: GitHub Actions OIDC Federation (Zero Static Credentials)
+- **60-Second Answer:**
+  > "Static `AWS_ACCESS_KEY_ID` / service-account JSON keys in CI secrets are a massive blast radius if leaked or forgotten during offboarding. With **GitHub Actions OIDC**, the runner requests a short-lived signed JWT from GitHub (`permissions: id-token: write`) and exchanges it via AWS STS `AssumeRoleWithWebIdentity` (or GCP Workload Identity Federation) for **temporary 15–60 minute credentials**. Zero static secrets exist anywhere to rotate or leak."
+- **3-Minute Deep-Dive Add-On:**
+  > "The security of OIDC lives *entirely* in the **IAM trust policy conditions**: never write `sub: repo:my-org/*:*` (any PR or feature branch could assume prod admin!). Instead, scope strictly to `repo:my-org/payments:environment:production`, combine with **GitHub Environment required reviewers** for prod deploys, and require **least-privilege scoped roles** (one read-only plan role for PRs, one restricted apply/deploy role for `main`/prod). I also pin every third-party GitHub Action to its **full 40-char commit SHA** (not mutable `@v4` tags) to block supply-chain attacks like compromised action releases."
+
+### Script 6: Immutable SHA-Tagged Images, Trivy & SBOM Supply Chain
+- **60-Second Answer:**
+  > "Mutable tags like `:latest` or `:prod` break reproducibility and rollbacks—you never know what bits actually ran at 2 AM. My pipeline builds minimal **multi-stage/distroless non-root images**, pushes them **tagged and deployed by immutable `@sha256:...` digest**, runs **Trivy** to scan OS + language packages (failing on fixable `HIGH`/`CRITICAL` CVEs), generates a **CycloneDX/SPDX SBOM**, and signs the image with **Cosign** (keyless OIDC via Sigstore). Admission control (Kyverno/Gatekeeper) blocks unsigned or `:latest` pods from entering production."
+- **3-Minute Deep-Dive Add-On:**
+  > "Notice the **three separate layers** of defense: **(1) Build-time** (multi-stage strips `gcc`/`curl`/shells so attackers have no LOLBins, runs as UID `65532` non-root with `readOnlyRootFilesystem: true`). **(2) Artifact-time** (SBOM lets you answer 'are we affected by Log4Shell/XZ?' in 30 seconds across 200 microservices without rebuilding; Cosign proves the image came from *your* exact GitHub workflow, not a compromised registry). **(3) Runtime + continuous** (scheduled nightly Trivy scans catch *newly disclosed* CVEs in already-deployed images; Falco/Tetragon eBPF monitors unexpected shell spawns or outbound C2 traffic)."
+
+### Script 7: Zero-Downtime Database Migrations (Expand-and-Contract)
+- **60-Second Answer:**
+  > "Because rolling Kubernetes deploys run **old and new app versions simultaneously**, any breaking schema change (rename/drop column, change type, add `NOT NULL` without default) causes instant 500s during rollout or blocks rollback. I use **expand-and-contract**: **(1) Expand**—add new nullable column / create index `CONCURRENTLY` with `lock_timeout`. **(2) Dual-write**—app writes both old & new. **(3) Backfill**—chunked, throttled batch job fills historical rows. **(4) Switch reads** to new column, verify metrics. **(5) Contract**—in a *separate future PR*, stop old writes and drop the old column."
+- **3-Minute Deep-Dive Add-On:**
+  > "The #1 Postgres outage cause during migrations isn't the migration itself—it's **lock queue pile-up**! Even a fast `ALTER TABLE` needing `ACCESS EXCLUSIVE` waits behind one 30-second analytics query, and *every subsequent SELECT/INSERT* queues behind the `ALTER TABLE`, saturating the connection pool in seconds. Always wrap DDL with **`SET lock_timeout = '2s'; SET statement_timeout = '30s';`** and retry with backoff in CI/CD! Also note Postgres 11+ makes `ADD COLUMN ... DEFAULT <const>` instant metadata-only (no table rewrite), whereas adding a `CHECK` constraint or `FOREIGN KEY` should use **`NOT VALID`** first followed by a separate `VALIDATE CONSTRAINT` (which only takes `SHARE UPDATE EXCLUSIVE`, non-blocking)."
+
+### Script 8: ArgoCD + Flagger / Argo Rollouts Progressive Delivery & Drift
+- **60-Second Answer:**
+  > "In **pull-based GitOps**, **ArgoCD** runs *inside* the cluster, continuously diffing Git (source of truth) against live cluster state—flagging or auto-healing drift so nobody leaves hot-patched `kubectl edit` changes in prod. For **safe releases**, I pair it with **Argo Rollouts or Flagger** to shift traffic gradually (`5% → 20% → 50% → 100%`) while evaluating real Prometheus/Datadog **SLI gates** (p99 latency, 5xx rate). If any metric breaches threshold, it **automatically aborts and shifts 100% back** to the stable version in seconds."
+- **3-Minute Deep-Dive Add-On:**
+  > "Watch for three real-world GitOps bugs: **(1) HPA vs ArgoCD tug-of-war**: exclude `replicas` from Git or add `ignoreDifferences` on `/spec/replicas` so `selfHeal` doesn't reset autoscaled pods back to 3. **(2) Over-aggressive `prune: true`**: put `argocd.argoproj.io/sync-options: Prune=false` on stateful data resources (PVCs, RDS CRDs). **(3) Secret handling**: never commit plaintext Secrets to Git—use **External Secrets Operator (ESO)** pulling from AWS Secrets Manager/Vault, or SOPS/Sealed Secrets. And distinguish **canary** (progressive traffic shift to catch regressions on 5% of users) from **blue/green** (instant cutover for hard compatibility shifts at 2× temporary compute cost)."
+
+### Script 9: SRE Error-Budget Burn Policies (Multi-Window Multi-Burn-Rate)
+- **60-Second Answer:**
+  > "An **SLO** (e.g., 99.9% availability over 30 days) creates an **error budget** of `0.1%` (~43.2 minutes of bad minutes/month). Instead of paging engineers on noisy CPU spikes, we alert on **burn rate**—how fast we're consuming that budget. Following Google SRE's **multi-window multi-burn-rate** pattern, we **page** only when *both* a short and long window burn fast (e.g., **14.4×** burn over 5m *and* 1h = 2% of monthly budget gone in 1 hour), and **create a ticket** for slow burns (e.g., **1×** over 6h *and* 3d)."
+- **3-Minute Deep-Dive Add-On:**
+  > "The **policy** matters as much as the math: if a service exhausts its 30-day error budget, **new feature launches freeze** and engineering pivots to reliability debt, retries, circuit breakers, or canary guardrails until the rolling window recovers—*never* as punishment, strictly as a data-driven trade-off agreed upon by Engineering and Product. Also enforce **symptom-based alerting** (5xx rate, checkout latency, queue lag) over cause-based paging (disk 75%, CPU 85%). A 100% CPU box serving p99 = 12 ms with 0 errors shouldn't wake anyone up!"
+
+### Script 10: Production Incident Response & Blameless Postmortems
+- **60-Second Answer:**
+  > "During a SEV-1, **mitigate first, root-cause second**: (1) declare incident & assign clear **Incident Commander (IC)**, Comms Lead, and Ops/Scribe. (2) Roll back the latest deploy, flip a feature flag, or scale/failover to stop user bleeding. (3) Communicate factual status updates every 15 minutes. (4) Preserve logs/metrics/traces before restarting broken pods. Afterward, run a **blameless postmortem** focused on *systemic* fixes (guardrails, alerts, runbooks, automated rollback)—not human error—with owned, dated action items."
+- **3-Minute Deep-Dive Add-On:**
+  > "My golden troubleshooting framework under pressure is **RED** (Rate, Errors, Duration) for services and **USE** (Utilization, Saturation, Errors) for infrastructure nodes/queues/DBs, correlated strictly against the **change timeline** (deploys, config/flag flips, DB migrations, cert rotations, cloud provider status—80%+ of outages follow a change). In the postmortem, I explicitly track **TTD** (time to detect), **TTM** (time to mitigate), and **contributing factors** (e.g., 'why didn't canary catch this?', 'why did retries amplify 10×?'). 'Be more careful next time' is banned as an action item."
+
+---
+
+## G3. 6 Interviewer Follow-Up Trap Chains
+
+### Trap Chain 1: `kubectl apply` & `etcd` Failure Modes
+- **Initial Q:** "Does a pod still keep running if `etcd` or `kube-apiserver` goes completely down?"
+- **Trap Follow-Up 1:** "If pods keep running, what *does* break right away?"
+- **Trap Follow-Up 2:** "You have a 4-node `etcd` cluster and lose 2 nodes. Is it still available?"
+- **Winning Answer:** "**Yes**, existing running pods keep serving traffic because `kubelet`, `containerd`, and Cilium/eBPF maps already live locally on worker nodes. What **breaks immediately** is the entire control plane: no scheduling, no HPA/Karpenter scaling, no Secret/ConfigMap updates, no new Endpoints for restarted pods, and no `kubectl` reads/writes. On a **4-node `etcd` cluster**, Raft quorum is `⌊4/2⌋ + 1 = 3`—losing 2 nodes leaves only 2, so **the cluster loses write quorum and halts!** (Always run **odd** counts: **3** tolerates 1 failure, **5** tolerates 2; **4** has *worse* fault tolerance than 3 at higher write latency!)"
+
+### Trap Chain 2: Karpenter Consolidation Outage
+- **Initial Q:** "We switched from Cluster Autoscaler to Karpenter and saved 42% on AWS in week 1. Great, right?"
+- **Trap Follow-Up 1:** "On Tuesday afternoon, a single-replica legacy payment worker suddenly returned 502s for 3 minutes every hour. No deploy happened. Why?"
+- **Trap Follow-Up 2:** "We added a `PodDisruptionBudget` with `minAvailable: 1`, and now Karpenter won't consolidate *anything* on that node. How do we fix both?"
+- **Winning Answer:** "Karpenter's **aggressive consolidation (`WhenEmptyOrUnderutilized`)** saw low utilization and voluntarily evicted/cordoned the node holding that single-replica worker to repack it onto a cheaper box. Adding `minAvailable: 1` to a single-replica Deployment makes **0 disruptions allowed**, blocking consolidation and patching indefinitely (including security `expireAfter`!). The real fix is **run ≥2 replicas with `topologySpreadConstraints` + `minAvailable: 1`** (so 1 can always drain cleanly). For genuinely non-disruptible jobs (e.g., long-running batch), annotate `karpenter.sh/do-not-disrupt: \"true\"` on the *pod* and isolate them onto a dedicated NodePool."
+
+### Trap Chain 3: Expand-and-Contract DB Migration Gone Wrong
+- **Initial Q:** "We need to rename `users.full_name` to `users.display_name` on a 400M-row Postgres table with zero downtime. Walk me through it."
+- **Trap Follow-Up 1:** "Why can't I just run `ALTER TABLE users RENAME COLUMN full_name TO display_name;` in a fast transaction? It takes 5 milliseconds!"
+- **Trap Follow-Up 2:** "Okay, you did expand-and-contract and ran `UPDATE users SET display_name = full_name;`. Why did replication lag hit 45 minutes and crash the API?"
+- **Winning Answer:** "Even though `RENAME COLUMN` is metadata-only, it **instantly breaks every running old pod** still querying `full_name` during rolling deploy (and breaks rollback!), plus requires an `ACCESS EXCLUSIVE` lock. And running a **single massive `UPDATE` across 400M rows** generates massive WAL, bloats the table with dead tuples (MVCC), saturates disk I/O + autovacuum, and causes catastrophic **replication lag**. Always backfill in **small throttled batches** (e.g., 5,000 rows by primary key cursor, sleeping/checking replica lag < 1s between batches) with `lock_timeout = '2s'`."
+
+### Trap Chain 4: GitHub Actions OIDC & Supply-Chain Security
+- **Initial Q:** "We migrated from static AWS keys to GitHub Actions OIDC. Are our CI deploys completely safe now?"
+- **Trap Follow-Up 1:** "A developer opened a PR from a fork or feature branch and ran `terraform apply` against prod. How did OIDC allow it?"
+- **Trap Follow-Up 2:** "Even with `sub` locked to `main`, a third-party action (`some-org/setup-tool@v2`) we didn't own stole the temporary STS creds and pushed a backdoor. How do you prevent that?"
+- **Winning Answer:** "Two classic OIDC gaps: **(1)** The IAM trust policy had an overly broad `sub` claim like `repo:org/infra:*` instead of pinning `repo:org/infra:environment:production` (with GitHub Environment protection rules + required reviewers). **(2)** Tag `@v2` is **mutable**—the action maintainer's account got compromised and repointed `@v2`. Fix: pin **all** actions to immutable **40-character commit SHAs**, enable `step-security/harden-runner` (egress allowlist), use **minimal scoped IAM roles** (never `AdministratorAccess`), and sign/verify container outputs with **Cosign** + Kyverno admission control."
+
+### Trap Chain 5: ArgoCD + HPA + StatefulSet Disaster
+- **Initial Q:** "We enabled ArgoCD with `automated: { selfHeal: true, prune: true }` across all clusters. What can go wrong?"
+- **Trap Follow-Up 1:** "During Black Friday, HPA scaled Checkout from 4 to 24 pods—and 30 seconds later it slammed back down to 4 pods, over and over!"
+- **Trap Follow-Up 2:** "A developer accidentally renamed a ConfigMap/Service or removed a StatefulSet block in a Helm chart PR and merged. What happens in 3 minutes?"
+- **Winning Answer:** "**(1)** ArgoCD's `selfHeal: true` saw live `replicas: 24` drifting from Git's `replicas: 4` and violently reverted it! Fix: **remove `replicas` from Git manifests** when HPA manages the Deployment, or configure `ignoreDifferences` on `/spec/replicas` + `RespectIgnoreDifferences=true`. **(2)** With `prune: true`, ArgoCD **immediately deletes** the removed resource (including StatefulSets/Services!) causing instant outage. Fix: require PR checks + `argocd app diff` previews on CI, annotate critical stateful resources with `Prune=false` / `Delete=false` finalizers, and roll out cluster changes via **ApplicationSets progressive sync waves** (canary cluster first, never all prod clusters simultaneously)."
+
+### Trap Chain 6: High-Traffic Cilium/K8s Networking Debugging
+- **Initial Q:** "Pods in Namespace A can't reach a Postgres RDS endpoint intermittently, only on payloads > 1.5 KB. Ping/health checks succeed."
+- **Trap Follow-Up 1:** "`nslookup` works, TCP handshake completes, then the TLS ClientHello or query hangs and times out. Why?"
+- **Trap Follow-Up 2:** "How do you prove it in 60 seconds with Cilium?"
+- **Winning Answer:** "Classic **MTU / Path MTU Discovery blackhole**! Small health checks and TCP SYNs fit under ~1450 bytes, while large TLS handshakes/query payloads exceed the overlay (VXLAN/Geneve adds 50 bytes overhead) MTU—and if ICMP 'Fragmentation Needed' is blocked by a Security Group/NACL, packets are **silently dropped**. To prove it in 60 seconds: run **`hubble observe --pod <pod> --verdict DROPPED`** for instant eBPF drop reasons (no tcpdump sprawl), verify node vs Cilium MTU (`cilium-dbg status` + `ip link`), allow ICMP Type 3 Code 4, and align Cilium overlay MTU properly (e.g., `1450` over `1500` underlay, or `9001` jumbo frames consistently end-to-end)."
+
+---
+
+## G4. Leveling / Bar-Raiser Rubric (Mid vs Senior vs Staff)
+
+| Dimension | Mid-Level (L4) | Senior (L5) | Staff / Bar-Raiser (L6+) |
+|---|---|---|---|
+| **Kubernetes Internals** | Explains Pod, Deployment, Service, HPA, probes, and `kubectl logs/describe`. | Traces `kubectl apply` end-to-end (AuthN/Z → admission → etcd Raft → scheduler Filter/Score → kubelet/CRI/CNI/CSI); debugs CrashLoop/OOM/Pending/MTU issues cleanly. | Designs **multi-cluster / multi-region** failure domains, control-plane upgrade strategies, Cilium eBPF vs Calico trade-offs, and safe Karpenter/PDB disruption contracts at scale. |
+| **CI/CD & Supply Chain** | Writes basic GitHub Actions + Dockerfile + `helm upgrade`. | Implements **OIDC federation** (no static creds), SHA-pinned images & Actions, Trivy/SBOM/Cosign, Kyverno gates, and ArgoCD/Flagger progressive delivery. | Establishes org-wide **golden pipelines & Paved Roads**: policy-as-code guardrails, automated rollback SLIs, continuous CVE triage, and zero-friction developer velocity. |
+| **Reliability, DBs & SRE** | Knows rolling deploys and basic Prometheus/Grafana alerts. | Designs **expand-and-contract** DB migrations with `lock_timeout`, **multi-window burn-rate** SLO alerts, RED/USE incident triage, and blameless postmortems. | Connects reliability to **business cost & error-budget governance**: negotiates SLOs with Product, eliminates entire classes of outages architecturally, and enforces freeze/reliability investment loops. |
+| **FinOps & Cost** | Knows Spot instances exist and sets basic requests/limits. | Uses **OpenCost/Kubecost** + VPA recs + Karpenter consolidation + S3/DynamoDB Gateway Endpoints + ARM64 Graviton + cross-AZ awareness. | Drives **unit-economics visibility** (`$/1M req`, `$/customer`), automated PR cost gates, commitment coverage strategy, and capacity forecasting tied to growth. |
+
+- **Strong Hire Signals:** Mitigates user impact *first* before hunting root cause, separates **control-plane vs data-plane** failures accurately, treats rollbacks/locks/PDBs/IAM trust scopes as first-class design constraints, gives concrete numbers/thresholds (45–60s Karpenter vs 3–5m CA, 14.4× burn rate, `lock_timeout = '2s'`, 3 vs 5 etcd nodes).
+- **Instant Reject Signals:** Recommends running `ALTER TABLE ... RENAME/DROP` directly in prod deploy, stores static AWS keys in GitHub Secrets, thinks `:latest` tags are fine if `imagePullPolicy: Always`, claims a 4-node `etcd` cluster tolerates 2 failures, pages on-call for CPU > 80%, or proposes "tell developers to be more careful" in a postmortem.
+
+---
+
+## G5. Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A Pairs)
+
+1. **Q:** In `kubectl apply`, when does `kube-apiserver` return HTTP `200 OK`?
+   **A:** Only **after** AuthN, RBAC AuthZ, mutating/validating admission webhooks, schema validation, AND **`etcd` Raft quorum commit**.
+2. **Q:** Quorum formula for an `etcd` cluster of size `N`?
+   **A:** `⌊N/2⌋ + 1`. Size **3** tolerates 1 failure; size **4** needs 3 (still tolerates only 1!); size **5** tolerates 2. Always use odd sizes.
+3. **Q:** Two phases of `kube-scheduler`?
+   **A:** **Filter** (predicates: resources, taints/tolerations, nodeSelector, affinity, zone) → **Score** (priorities: bin-packing, topology spread, image locality) → Bind.
+4. **Q:** Do running pods die if `etcd` and `kube-apiserver` go down?
+   **A:** **No** — existing pods keep running via local `kubelet`/`containerd`/eBPF state; scheduling, scaling, and updates stop.
+5. **Q:** Real difference between Cilium and Calico in 2025–2026?
+   **A:** Both support eBPF. **Cilium** is eBPF-native, replaces `kube-proxy`, adds **Hubble** observability + OSS L7/DNS policies. **Calico** shines for BGP/hybrid/Windows & tiered governance.
+6. **Q:** Provisioning speed: Karpenter vs Cluster Autoscaler?
+   **A:** **Karpenter: ~45–60s** (direct cloud API, workload-aware instance selection & consolidation) vs **CA: ~3–5 min** (static ASG/node-group scaling).
+7. **Q:** What happens if you put `minAvailable: 1` PDB on a 1-replica Deployment with Karpenter?
+   **A:** **Zero disruptions allowed** — blocks Karpenter consolidation and node patching forever! Run ≥2 replicas or annotate `do-not-disrupt`.
+8. **Q:** What is the #1 Kubernetes FinOps waste driver?
+   **A:** **Over-requested CPU/RAM** (requests ≫ actual usage). Track with OpenCost/Kubecost, right-size via VPA recommendations, pack via Karpenter.
+9. **Q:** Easy AWS network cost win for EKS clusters pulling images & hitting S3?
+   **A:** Attach **free VPC Gateway Endpoints** for S3 & DynamoDB to bypass `$0.045/GB` NAT Gateway data-processing charges.
+10. **Q:** Why use GitHub Actions OIDC instead of static cloud keys?
+    **A:** Exchanges a short-lived signed JWT (`id-token: write`) for temporary STS credentials — **zero long-lived secrets** to leak or rotate.
+11. **Q:** Most common misconfiguration in an AWS OIDC IAM trust policy?
+    **A:** Overly broad `sub` claim (`repo:org/*:*`). Lock `sub` strictly to `repo:org/app:environment:production` + pin `aud`.
+12. **Q:** Why deploy containers by `@sha256:...` digest instead of `:v1.2` or `:latest`?
+    **A:** Tags are **mutable**; digests guarantee **immutable bit-for-bit reproducibility**, verified Cosign signatures, and exact rollbacks.
+13. **Q:** Difference between Trivy, Syft/SBOM, and Cosign?
+    **A:** **Trivy** scans CVEs/misconfigs; **SBOM** (CycloneDX/SPDX via Syft/Trivy) inventories every package; **Cosign** cryptographically signs & verifies image provenance.
+14. **Q:** 5 phases of expand-and-contract zero-downtime DB migration?
+    **A:** **Expand** (nullable/additive) → **Dual-write** → **Backfill** (throttled batches) → **Switch reads** → **Contract** (drop old column in a *later* release).
+15. **Q:** Why set `SET lock_timeout = '2s'` before `ALTER TABLE` in Postgres?
+    **A:** Prevents a DDL waiting on a slow query from blocking **all subsequent reads/writes** behind it in a lock queue pile-up.
+16. **Q:** Why do ArgoCD `selfHeal: true` and HPA fight each other?
+    **A:** ArgoCD sees HPA's scaled `spec.replicas` as drift and reverts it to Git! Omit `replicas` in Git or add `ignoreDifferences` on `/spec/replicas`.
+17. **Q:** Multi-window multi-burn-rate alerting rule for paging on a 99.9% 30-day SLO?
+    **A:** **14.4×** burn over **both 5m and 1h** = page (2% budget lost in 1h); **1×** over 6h and 3d = ticket. Eliminates flapping pages.
+18. **Q:** What happens when a service exhausts its error budget?
+    **A:** **Freeze risky feature releases** and prioritize reliability work until the rolling SLO window recovers (product-aligned policy, not blame).
+19. **Q:** Difference between RED and USE monitoring frameworks?
+    **A:** **RED** (Rate, Errors, Duration) = request-driven services. **USE** (Utilization, Saturation, Errors) = infrastructure resources (CPU, RAM, disk, queues).
+20. **Q:** One Cilium command to diagnose intermittent dropped packets (>1.5 KB MTU blackhole or NetworkPolicy drop) in seconds?
+    **A:** `hubble observe --pod <pod-name> --verdict DROPPED`.
+
+---
+
+## G6. Copy-Paste Production Snippets (Interview Reference)
+
+### A. GitHub Actions OIDC + Immutable SHA + Trivy + SBOM + Cosign
+```yaml
+permissions:
+  id-token: write   # Required for OIDC JWT & keyless Cosign signing
+  contents: read
+  packages: write
+
+jobs:
+  build-sign-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<40-char-commit-sha>
+      - uses: aws-actions/configure-aws-credentials@<40-char-commit-sha>
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/gha-ecr-push-prod
+          aws-region: us-east-1
+      - id: build
+        run: |
+          IMAGE="$ECR_REGISTRY/app:${GITHUB_SHA}"
+          docker build --platform linux/arm64 -t "$IMAGE" .
+          docker push "$IMAGE"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE")
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+      - name: Scan CVEs (fail on fixable HIGH/CRITICAL)
+        run: trivy image --exit-code 1 --ignore-unfixed --severity HIGH,CRITICAL "${{ steps.build.outputs.digest }}"
+      - name: Generate CycloneDX SBOM & Keyless Sign
+        run: |
+          trivy image --format cyclonedx --output sbom.cdx.json "${{ steps.build.outputs.digest }}"
+          cosign sign --yes "${{ steps.build.outputs.digest }}"
+```
+
+### B. Safe Postgres Expand-and-Contract Migration Guardrails
+```sql
+-- Always fail fast instead of stalling prod connection pools!
+SET lock_timeout = '2s';
+SET statement_timeout = '30s';
+
+-- Non-blocking index build (cannot run inside explicit BEGIN/COMMIT block)
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_user_created
+  ON orders (user_id, created_at DESC);
+
+-- Non-blocking FK / CHECK constraint (2-step)
+ALTER TABLE orders ADD CONSTRAINT fk_orders_tenant
+  FOREIGN KEY (tenant_id) REFERENCES tenants(id) NOT VALID;
+-- Subsequent migration step (SHARE UPDATE EXCLUSIVE — allows concurrent R/W):
+ALTER TABLE orders VALIDATE CONSTRAINT fk_orders_tenant;
+```
+
+### C. Karpenter Safe Production `NodePool` Snippet (Condensed)
+```yaml
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: general-spot
+spec:
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 60s
+    budgets:
+      - nodes: "10%"   # Cap voluntary disruption blast radius
+  template:
+    spec:
+      expireAfter: 720h  # Auto-rotate AMIs every 30 days
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot", "on-demand"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["arm64"]  # ~20% cheaper Graviton price/perf
+```
+
+### D. Multi-Window Multi-Burn-Rate Prometheus Alert (99.9% 30d SLO)
+```yaml
+- alert: HighErrorBudgetBurnRatePage
+  expr: |
+    (service:http_errors:ratio_rate5m > (14.4 * 0.001))
+    and
+    (service:http_errors:ratio_rate1h > (14.4 * 0.001))
+  for: 2m
+  labels:
+    severity: page
+  annotations:
+    summary: "Fast error budget burn (14.4×) — ~2% of 30d budget consumed in 1h"
+    runbook_url: "https://runbooks.internal/slo-burn-rate"
+```
+
+---
+
+## G7. Incident War-Room Triage Cheat Sheet (Copy-Paste Commands)
+
+| Live Outage Symptom | First 60-Second Command | What You're Looking For |
+|---|---|---|
+| **Pod stuck `Pending`** | `kubectl describe pod <pod> -n <ns> \| tail -n 25` | `Insufficient cpu/memory`, taint/toleration mismatch, unbound PVC, or Karpenter `NodePool` limit hit. |
+| **Pod `OOMKilled` (exit `137`)** | `kubectl get pod <pod> -o jsonpath='{.status.containerStatuses[*].lastState}'` | `reason: OOMKilled` → memory limit too low or leak; check container RSS vs `cgroup` limit, not host RAM. |
+| **Service returns `503` / no traffic** | `kubectl get endpointslices -l kubernetes.io/service-name=<svc>` | Empty endpoints = `selector` label mismatch or failing `readinessProbe`. |
+| **Intermittent pod drops / policy deny** | `hubble observe --pod <pod> --verdict DROPPED -f` | Instant eBPF verdict: `Policy denied` (L3/L4/L7), `MTU`, or DNS egress block. |
+| **Node `NotReady` / disk pressure** | `kubectl describe node <node> \| grep -A 12 Conditions` | `DiskPressure`, `MemoryPressure`, `PIDPressure`, or dead `containerd`/`kubelet`. |
+| **Image pull failure (`ImagePullBackOff`)** | `kubectl describe pod <pod> \| grep -iE 'failed\|pull\|401\|403\|denied'` | Expired ECR token, missing IRSA/Pod Identity role, wrong `@sha256:` digest, or NAT/endpoint block. |
+| **HPA refuses to scale up** | `kubectl describe hpa <hpa> -n <ns>` | Missing `resources.requests.cpu` on container, `metrics-server` down, or hitting `maxReplicas`. |
+| **Karpenter not launching nodes** | `kubectl logs -n kube-system -l app.kubernetes.io/name=karpenter --tail=80` | `NodePool` quota exhausted, Spot capacity unavailable, or conflicting `topologySpreadConstraints`. |
+| **ArgoCD stuck `OutOfSync` / `Degraded`** | `argocd app diff <app> && argocd app get <app> --show-operation` | Drift against HPA `replicas`, webhook-injected fields, or failed hook/Job blocking sync wave. |
+| **Postgres locked / connection spike** | `SELECT pid, state, wait_event_type, query_start, left(query,80) FROM pg_stat_activity WHERE state != 'idle' ORDER BY query_start;` | Long-running query blocking DDL (`ACCESS EXCLUSIVE` lock pile-up) — inspect `pg_blocking_pids(pid)`. |
+
+---
+
+## G8. Progressive Delivery, Policy-as-Code & Terraform Guardrails
+
+### A. Argo Rollouts Canary with Auto-Rollback on SLI Breach
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: payments-api
+spec:
+  replicas: 10
+  strategy:
+    canary:
+      steps:
+        - setWeight: 5
+        - pause: { duration: 3m }
+        - analysis:
+            templates:
+              - templateName: slo-error-rate-check
+        - setWeight: 25
+        - pause: { duration: 5m }
+        - setWeight: 50
+        - pause: { duration: 5m }
+      analysis:
+        startingStep: 1
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: slo-error-rate-check
+spec:
+  metrics:
+    - name: http-5xx-rate
+      interval: 1m
+      failureLimit: 2
+      successCondition: result[0] <= 0.01  # Abort & rollback if >1% 5xx
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring:9090
+          query: |
+            sum(rate(http_requests_total{app="payments-api",status=~"5.."}[2m]))
+            / sum(rate(http_requests_total{app="payments-api"}[2m]))
+```
+
+### B. Kyverno Policy: Block Mutable Tags (`:latest` / Missing `@sha256:`)
+```yaml
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-immutable-image-digest
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: check-sha256-digest
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaces: ["prod-*"]
+      validate:
+        message: "Production images must use immutable @sha256: digest."
+        pattern:
+          spec:
+            containers:
+              - image: "*@sha256:*"
+```
+
+### C. Terraform Production Safety Checklist (What Staff Engineers Say)
+- **Remote encrypted state + locking:** S3 bucket with versioning + KMS encryption + SSE + DynamoDB lock table (or native S3 `use_lockfile = true` in modern Terraform 1.10+) — **never** local `terraform.tfstate`.
+- **OIDC-authenticated PR plans:** Read-only plan role posts `terraform plan` diff directly as a PR comment; apply role runs **only** on protected `main` with Environment approval.
+- **State blast-radius isolation:** Split state by **environment × layer** (`network`, `eks-core`, `rds`, `app-services`) so a bad app change cannot accidentally plan a VPC destroy.
+- **Destructive protection:** `lifecycle { prevent_destroy = true }` on RDS, KMS keys, S3 data buckets, and EKS control planes.
+- **Drift detection:** Scheduled nightly `terraform plan -detailed-exitcode` alerts Slack/PagerDuty if someone clicked inside the AWS Console.
+- **Policy-as-code pre-merge:** Run `tflint` + `checkov`/`trivy config` in CI to block `0.0.0.0/0` SSH ingress, unencrypted EBS/S3, and wildcard IAM `*` policies *before* `apply`.
+
+### D. Kubernetes Security Hardening Baseline (Pod Security Standards: `restricted`)
+```yaml
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532          # distroless nonroot UID
+  seccompProfile:
+    type: RuntimeDefault
+containers:
+  - name: app
+    image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/app@sha256:...
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+    resources:
+      requests:
+        cpu: "250m"
+        memory: "256Mi"
+      limits:
+        memory: "256Mi"     # Match memory request=limit for Guaranteed QoS; avoid CPU limits throttling unless needed
+```
+*Interview Nuance:* Mention why many SRE teams **omit CPU `limits`** on latency-sensitive web services (Linux CFS quota throttling causes p99 tail-latency spikes even when the node is 70% idle!), while **always setting memory `requests == limits`** so the kernel doesn't surprise-kill pods unpredictably.
+
+### E. DNS, TLS & Ingress Latency Checklist (Sub-50ms P99)
+- **`ndots:5` DNS amplification:** Kubernetes defaults to `ndots:5`, causing every external call (`api.stripe.com`) to fire **up to 4–5 wasted search-domain queries** (IPv4 + IPv6 = 8–10 UDP packets!) before resolving. Fix: set `dnsConfig: { options: [{ name: ndots, value: "2" }] }` or trailing dot (`api.stripe.com.`), and run **NodeLocal DNSCache** to bypass `conntrack` UDP races.
+- **Graceful zero-downtime Pod termination sequence:** `SIGTERM` sent **concurrently** with EndpointSlice removal → add a `preStop: { exec: { command: ["sh", "-c", "sleep 5"] } }` (or longer grace window inside app) so in-flight kube-proxy/ALB/Envoy updates propagate *before* the app stops accepting connections, preventing intermittent `502 Bad Gateway` during every deploy!
+- **TLS cert lifecycle:** Automate via **cert-manager** (ACME/Let's Encrypt or private CA) with alerting on `certmanager_certificate_expiration_timestamp_seconds` < 14 days so a forgotten cert never causes a Sunday outage.

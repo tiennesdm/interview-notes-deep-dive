@@ -1339,3 +1339,495 @@ resource "google_compute_security_policy" "waf" {
   }
 }
 ```
+
+---
+
+# Crack the Interview: 2025–2026 Deep Research Expansion (GCP)
+
+> **Purpose:** High-signal senior/principal-level preparation reflecting 2025–2026 GCP architect interviews — zero-static-key federation, Private Service Connect economics, GKE Autopilot vs Standard + Spot, BigQuery Editions FinOps, AlloyDB AI/pgvector, Cloud Spanner multi-region economics, and Global Anycast LB + Cloud Armor.
+
+---
+
+## H.1 2025–2026 Cloud Architecture Shifts & FinOps Playbook
+
+### The 6 Biggest Shifts in GCP Architect Interviews (2025–2026)
+
+| Shift | Legacy Pattern (2020–2022) | 2025–2026 Interview Standard | Primary Metric / Cost Lever |
+|---|---|---|---|
+| **CI/CD & Cross-Cloud Auth** | Exported Service Account JSON keys stored in CI secrets | **Workload Identity Federation (WIF)** via STS + Service Account Impersonation + `disableServiceAccountKeyCreation` org policy | Zero static keys; 1-hour federated tokens; auditable `attribute_condition` |
+| **Private Connectivity** | Cloud NAT for API calls + VPC Network Peering | **Private Google Access (PGA)** + **Private Service Connect (PSC)** endpoints/attachments | Eliminates `$0.045/GB` Cloud NAT fee + removes CIDR overlap & peering transitivity |
+| **GKE Compute** | Standard GKE + manual node pools + On-Demand VMs | **GKE Autopilot** (with **Spot Pods** + `ComputeClass` fallback) vs **Standard + Spot VMs** for custom GPU/kernel workloads | 60–91% Spot discount; zero idle node tax on Autopilot |
+| **Analytics Pricing** | BigQuery Flat-Rate Reservations or raw On-Demand | **BigQuery Editions** (Standard / Enterprise / Enterprise Plus) with **autoscaling slots** (50-slot increments, 1-min minimum) | Matches bursty BI/ETL without paying 24×7 flat-rate waste |
+| **Databases & AI** | Cloud SQL Postgres + separate vector DB (Pinecone/Qdrant) | **AlloyDB for PostgreSQL + AlloyDB AI** (`pgvector` + **ScaNN** + Vertex AI `embedding()`) & **Cloud Spanner Editions** (multi-region/PU math) | Eliminates vector-sync ETL; avoids 3× over-provisioning on Spanner |
+| **Global Edge & Failover** | Regional LBs + DNS failover (Route 53-style) | **Global External Application LB (Anycast IP)** + **Cloud Armor** (Adaptive Protection L7 DDoS, OWASP CRS, rate limit) | Instant cross-region health-checked failover over Google fiber (no DNS TTL tail) |
+
+### Private Service Connect (PSC) vs Private Google Access (PGA) vs Cloud NAT
+
+| Mechanism | Traffic Path | Cost Driver | CIDR Overlap Safe? | Best Use Case |
+|---|---|---|---|---|
+| **Cloud NAT** | Private VM → Google edge → Public Internet / external APIs | `~$0.0014/hr/VM` (capped) + **`~$0.045/GB` data processed** + egress | N/A | Residual public internet egress (APT, Stripe, SaaS APIs) |
+| **Private Google Access (PGA)** | Private VM → `private.googleapis.com` / `restricted.googleapis.com` | **Free** for same-region/Google API access (subnet toggle) | Yes | Simple access to GCS, BigQuery, Pub/Sub, Artifact Registry |
+| **PSC for Google APIs** | Dedicated internal IP / forwarding rule in your VPC | Forwarding rule hourly + minimal data processing (far below NAT) | Yes | Custom private IP, VPC-SC perimeters, private DNS control |
+| **PSC Service Attachment (Producer/Consumer)** | Unidirectional L4/L7 private endpoint to producer VPC / Cloud SQL / AlloyDB / third-party SaaS | Endpoint hourly + data processed (lower than NAT + avoids cross-VPC peering limits) | **Yes** (NAT subnet translates IPs) | Multi-tenant SaaS, hybrid on-prem, 100+ VPCs with overlapping RFC 1918 ranges |
+
+- **FinOps Rule:** Flip **PGA on** for every private subnet (free). Move **high-volume Google API traffic** and **Cloud SQL / AlloyDB / third-party SaaS** to **PSC** so it stops paying `$0.045/GB` through Cloud NAT. Keep **Cloud NAT** strictly for true external internet egress.
+
+### GKE Autopilot vs Standard + Spot VMs Decision Matrix
+
+| Dimension | GKE Autopilot (2025+) | GKE Standard + Spot VMs |
+|---|---|---|
+| **Billing Model** | Per **Pod resource request** (CPU/RAM/ephemeral storage) — no unallocated node waste | Per **GCE VM** (pay for empty bin-packing gaps unless finely tuned) |
+| **Spot Support** | **Spot Pods** (`cloud.google.com/gke-spot: "true"`) + **`ComputeClass` CRD** (Spot → On-Demand fallback) | **Spot VMs** (60–91% discount, 30s preemption warning) + CUDs |
+| **Security & Ops** | Managed node upgrades, hardened COS, restricted privileged containers, zero node SRE toil | Full root/kernel/DaemonSet control, custom OS, GPU MIG topologies, hostNetwork |
+| **Trap / Gotcha** | Over-requested pod limits/requests directly inflate bill (always pair with **VPA / Autopilot right-sizing**); ~20–30% premium per vCPU vs raw CUDs at massive scale | Misconfigured autoscaler/bin-packing wastes 25–40% node capacity; manual CVE/node-pool patching |
+| **Best Fit** | Platform teams optimizing **developer velocity + security + low ops**, bursty/variable microservices | Massive steady-state fleets (`>1,000+` cores), custom networking/eBPF, specialized ML/GPU clusters |
+
+### BigQuery Editions & Cloud Spanner Multi-Region Economics
+
+- **BigQuery Editions Quick Guide:**
+  - **On-Demand (`$6.25/TiB` scanned):** Best for ad-hoc, low/sporadic queries with proper partitioning & clustering.
+  - **Standard Edition:** Lowest slot price; caps at **1,600 slots**; lacks CMEK, row/column-level security, BI Engine, and 1/3-yr commitments.
+  - **Enterprise Edition:** Unlocks **autoscaling slots** beyond 1,600, 1/3-year commitments, row/column security, dynamic data masking, and materialized views.
+  - **Enterprise Plus Edition:** Adds **CMEK**, **99.99% SLA**, and **cross-region failover/DR** — billed at a premium per slot-hour.
+  - **FinOps Trap:** Autoscaling bills in **50-slot increments**, **1-minute minimum**. Setting `max_slots` too high lets one bad unpartitioned `CROSS JOIN` burn thousands of slot-minutes in seconds; setting `baseline = 0` adds ~5–15s cold ramp latency for interactive BI dashboards.
+- **Cloud Spanner Multi-Region Economics:**
+  - Multi-region configs (`nam3`, `nam-eur-asia1`, `eur3`) run **synchronous Paxos/TrueTime quorum** across 3+ regions for **99.999% SLA**, costing **`~3×` single-region** compute + storage + cross-region replication/egress.
+  - **Levers to cut Spanner bill by 40–60%:** Use **Processing Units** (`100 PU = 0.1 node`) instead of full nodes for small workloads; pick **Dual-Region** or **Single-Region + optional Read-Only Replicas** when 99.999% regional-outage write SLA isn't legally required; adopt **Spanner Editions** (Standard/Enterprise/Enterprise Plus) + managed autoscaler; avoid hot-spot sequential primary keys (use **UUIDv4** or bit-reversed sequences!).
+
+---
+
+## H.2 10 Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+### Script 1: Workload Identity Federation (Zero-Static-Key Pipelines)
+- **60-Second Answer:**
+  > *"We enforce zero static Service Account JSON keys across GCP using the org policy `constraints/iam.disableServiceAccountKeyCreation`. External CI/CD pipelines like GitHub Actions, GitLab, AWS, or Azure authenticate via **Workload Identity Federation (WIF)**: they present a signed OIDC JWT to GCP's Security Token Service (`sts.googleapis.com`), exchange it for a federated token, and impersonate a least-privilege Service Account for short-lived 1-hour access tokens via `iamcredentials.googleapis.com`. Every WIF provider uses strict **`attribute_condition`** rules locked to exact repository and environment claims — never open org-wide access."*
+- **3-Minute Deep-Dive:**
+  > *"Start by turning on `constraints/iam.disableServiceAccountKeyCreation` at the Organization level so no developer can export a `.json` key even if they want to. Next, create a **Workload Identity Pool** (e.g., `github-pool`) and an **OIDC Provider** pointing at `https://token.actions.githubusercontent.com`. Map JWT claims (`google.subject=assertion.sub`, `attribute.repository=assertion.repository`, `attribute.environment=assertion.environment`). The critical security gate is **`attribute_condition`**: e.g., `assertion.repository_owner == 'acme-corp' && assertion.environment == 'prod'`. Without it, *any* GitHub repo on the public internet could hit your pool! Then grant `roles/iam.workloadIdentityUser` (for SA impersonation) or use **Direct WIF principal bindings** (`principalSet://iam.googleapis.com/.../attribute.repository/acme-corp/service`) to skip SA impersonation entirely where supported. For Terraform CI, separate a read-only `plan` SA from a privileged `apply` SA gated behind GitHub Environment approvals. Finally, log all STS exchanges in Cloud Audit Logs and alert on unexpected `subject` patterns."*
+
+### Script 2: Private Service Connect (PSC) vs Cloud NAT Cost Savings
+- **60-Second Answer:**
+  > *"Cloud NAT charges ~$0.045/GB on top of VM fees — so routing GCS, BigQuery, Cloud SQL, or third-party SaaS traffic through Cloud NAT burns money unnecessarily and adds latency. First, I turn on **Private Google Access (PGA)** on every private subnet for free Google API access. Second, I adopt **Private Service Connect (PSC)** endpoints and Service Attachments for internal/partner APIs, Cloud SQL, and AlloyDB — eliminating NAT data-processing fees, avoiding VPC Peering's CIDR overlap and non-transitivity limits, and keeping traffic strictly private on Google's backbone."*
+- **3-Minute Deep-Dive:**
+  > *"I audit Cloud NAT egress using VPC Flow Logs exported to BigQuery, grouping `bytes_sent` by destination IP/domain. Traffic splits cleanly into three tiers: (1) **Google APIs** (GCS, BigQuery, Artifact Registry, Pub/Sub) — enable **PGA** (free) or **PSC for Google APIs** (`private.googleapis.com` / `restricted.googleapis.com` when VPC Service Controls require strict allowlists). (2) **Google-managed data tiers & SaaS partners** (Cloud SQL, AlloyDB, Snowflake, Confluent, internal multi-tenant services) — expose via **PSC Service Attachment** behind a dedicated `/29` or `/24` NAT subnet. Unlike VPC Network Peering, PSC allows **overlapping RFC 1918 CIDRs**, avoids the peering quota ceiling (25 peerings per VPC), and gives **unidirectional** security (consumers can't probe producer subnets). (3) **True public internet egress** (npm, Stripe, webhooks) — keep Cloud NAT exclusively for this slice, with static Cloud NAT IPs if external vendors require allowlisting. Bonus: pair PSC with **Cloud DNS private zones** so apps resolve internal IPs seamlessly with zero code changes."*
+
+### Script 3: GKE Autopilot vs Standard + Spot VMs
+- **60-Second Answer:**
+  > *"I default to **GKE Autopilot** for most microservice teams because Google manages node provisioning, security hardening, OS patching, and bin-packing — and you pay only for **Pod resource requests**, eliminating idle node waste. Both Autopilot and Standard support **Spot** (60–91% discount, 30s preemption warning). I switch to **GKE Standard + Spot VMs** only when a workload needs custom kernel sysctls, privileged DaemonSets, specialized GPU/MIG topologies, or massive steady-state scale (`1,000+` cores) where 3-year CUDs on custom-tuned nodes beat Autopilot's management premium."*
+- **3-Minute Deep-Dive:**
+  > *"The biggest hidden cost trap in **GKE Standard** is empty space: teams request 250m CPU per pod but leave 35–45% of every node stranded due to fragmentation and conservative autoscaler buffers. Autopilot flips that bill to pod requests directly, and with **`ComputeClass` CRDs** you can define declarative fallback chains: try **Spot Pods** first (`cloud.google.com/gke-spot: "true"`), fall back to specific Spot machine families (`n2d`, `t2d`, `c3`), and finally fall back to On-Demand if Spot stockouts occur — so you get huge discounts with high availability. One crucial caveat for Autopilot: **over-provisioned pod requests immediately waste money** because there is no 'free buffer' — so I enable **Vertical Pod Autoscaler (VPA)** in recommendation/auto mode (or Autopilot container right-sizing). Also watch the **30-second Spot preemption window** on GCP (much tighter than AWS's 2 minutes!): keep `terminationGracePeriodSeconds <= 25s`, drain HTTP connections fast, and run critical singletons/stateful controllers on On-Demand."*
+
+### Script 4: BigQuery Editions & Autoscaling Slots FinOps
+- **60-Second Answer:**
+  > *"BigQuery moved beyond pure On-Demand (`$6.25/TiB`) and rigid flat-rate reservations to **Editions** (Standard, Enterprise, Enterprise Plus) with **autoscaling slots** billed in 50-slot increments (1-minute minimum). I keep ad-hoc/low-volume projects on On-Demand with strict query-bytes caps, put predictable BI/ETL teams on **Enterprise Edition** with a small warm baseline + capped `max_slots`, and reserve **Enterprise Plus** only for regulated workloads requiring **CMEK, 99.99% SLA, or cross-region failover**. That prevents overpaying for idle 24×7 slots while shielding against runaway `CROSS JOIN` bills."*
+- **3-Minute Deep-Dive:**
+  > *"Always start by comparing **`$/TiB` On-Demand** against **`$/slot-hour` Editions** using `INFORMATION_SCHEMA.JOBS_BY_ORGANIZATION`. On-Demand is unbeatable when queries scan small partitioned/clustered tables sporadically; Editions win once high concurrency or repeated scans over hot tables dominate. Inside Editions, two guardrails make or break your FinOps bill: (1) **`max_slots` cap** — because autoscaling ramps rapidly in 50-slot steps with a 1-minute billing floor, one analyst running a Cartesian join against a 20 TB table can spike to 1,600 slots and burn budget instantly. Split **interactive BI reservations** (small warm `baseline` so dashboards don't eat 5–15s cold ramp latency) from **batch ETL reservations** (`baseline = 0`, aggressive `max_slots` cap, higher query queue tolerance). (2) **Storage optimization** — switch eligible tables from logical billing to **physical storage billing** (compressed bytes) when compression ratios exceed `~2:1` (often saves 50–75% on append-only logs), and enforce `partition_expiration_days` plus `require_partition_filter = true`."*
+
+### Script 5: AlloyDB for PostgreSQL + AlloyDB AI (`pgvector` & ScaNN)
+- **60-Second Answer:**
+  > *"For enterprise Postgres workloads needing high OLTP throughput, fast analytics, **and** RAG/AI vector search without operating a separate vector database, I pick **AlloyDB for PostgreSQL**. It decouples compute from intelligent storage (up to 4× faster OLTP than standard PG), adds an in-memory **columnar engine** for HTAP analytics, and integrates **AlloyDB AI**: `pgvector` accelerated by Google's **ScaNN index** plus native Vertex AI `embedding()` calls right inside SQL. That eliminates fragile CDC sync pipelines between Postgres and Pinecone/Qdrant."*
+- **3-Minute Deep-Dive:**
+  > *"Standard Cloud SQL for PostgreSQL is great for small-to-medium CRUD apps, **but** under heavy concurrent writes + analytical reads + vector similarity search, it hits CPU/IOPS and VACUUM bottlenecks quickly. AlloyDB solves this with three architectural upgrades: (1) **Disaggregated compute/storage** with a log-structured distributed storage layer — read-pool replicas scale horizontally and failover in `<60s` without copying full disk volumes. (2) **Columnar engine** — accelerates `SUM/GROUP BY` analytical queries by up to 100× on live OLTP data without building an immediate ETL pipeline to BigQuery. (3) **AlloyDB AI** — standard `pgvector` HNSW indexes consume massive RAM and degrade in recall/latency at millions of embeddings; **ScaNN (Scalable Nearest Neighbors)** uses tree-based quantization for significantly faster filtered vector search and up to 4× smaller memory footprint, while keeping embeddings transactionally consistent (ACID!) with your row metadata and tenant RBAC filters. Trade-off to mention: AlloyDB's base price is higher than small Cloud SQL instances — don't use it for a tiny 2-vCPU dev CRUD app."*
+
+### Script 6: Cloud Spanner Multi-Region Economics & Schema Traps
+- **60-Second Answer:**
+  > *"Cloud Spanner gives **external consistency** across regions via **TrueTime** (GPS + atomic clocks) and a **99.999% SLA** in multi-region configs — but multi-region costs **`~3×` single-region** compute, storage, and cross-region replication. Before picking multi-region, I verify whether **Dual-Region** or **Single-Region + Read-Only Replicas** meets the actual business RPO/RTO. For cost tuning, I right-size with **Processing Units** (`100 PU = 0.1 node`), enable the managed autoscaler, use **interleaved tables** for parent-child locality, and strictly avoid sequential primary keys that create hot-split bottlenecks."*
+- **3-Minute Deep-Dive:**
+  > *"Spanner is unmatched when you genuinely need globally distributed relational transactions with zero RPO and five-nines availability — like global payment ledgers, inventory, or IAM metadata. Where architects blow their budget is blindly selecting `nam-eur-asia1` when 95% of users are in US-East and legal only needs regional DR. Every write in multi-region pays **synchronous quorum round-trip latency** to the witness/leader regions (`~50–150 ms` write p99 vs `<10 ms` regional!). On the FinOps side, Spanner supports granular **Processing Units (`100–900 PU`)** below 1 full node, plus **Editions** (Standard / Enterprise / Enterprise Plus) so you only pay for features like multi-region or high-end autoscaling if you need them. On schema design, the classic interview trap is `AUTO_INCREMENT` or `TIMESTAMP` primary keys: because Spanner sorts rows lexicographically by PK, sequential writes hammer the **last split server**, throttling even a 10-node cluster. Fix: use **UUIDv4**, **bit-reversed sequences**, or composite `(shard_id, timestamp)` keys, and **interleave** child rows (`INTERLEAVE IN PARENT`) so joins stay co-located on the same split with zero cross-node shuffle."*
+
+### Script 7: Cloud Armor + Global HTTP(S) LB vs AWS Route 53
+- **60-Second Answer:**
+  > *"Comparing GCP's **Global External Application Load Balancer (GXLB) + Cloud Armor** to **AWS Route 53** is actually an apples-to-oranges trap that interviewers love to test. **Route 53** is DNS-only — cheap, but vulnerable to resolver TTL caching (5–30 min failover tail) and zero edge WAF. GCP's **GXLB** uses a **single Anycast global IP** over Google's private fiber with instant cross-region health-checked failover and native **Cloud Armor** L7 WAF, rate limiting, and Adaptive Protection ML DDoS defense. The fair AWS equivalent to GXLB + Cloud Armor is **CloudFront + AWS WAF + Shield Advanced** (or Global Accelerator + regional ALBs + WAF)."*
+- **3-Minute Deep-Dive:**
+  > *"With Route 53, every client resolves a regional IP; if `us-east-1` dies, DNS records flip, but corporate resolvers and JVMs ignore low TTLs and keep hammering dead IPs for minutes. GCP's **Global External Application Load Balancer** terminates TCP/TLS/QUIC/HTTP3 at the closest **Google Front End (GFE)** edge PoP via Maglev Anycast, rides Google's private global backbone to the nearest healthy regional backend (GKE/Cloud Run/GCE), and **fails over in seconds** at the data plane with zero DNS changes. Attaching **Cloud Armor** directly at the GFE edge gives you OWASP CRS rules (`sqli`, `xss`, `rce`), per-client/per-IP **rate-based bans/throttles**, geo-blocking, reCAPTCHA Enterprise bot management, and **Adaptive Protection** (ML-detected L7 DDoS signatures generated automatically before your origin melts). Note the trade-off: GXLB is tied to HTTP(S) L7 (for raw TCP/UDP use **Global External Proxy Network LB**), and Cloud Armor per-request/rule costs scale with volume — always run rules in **`preview = true`** first so false positives don't block legitimate traffic."*
+
+### Script 8: Serverless Platform Choice — Cloud Run vs GKE Autopilot
+- **60-Second Answer:**
+  > *"For stateless HTTP/gRPC APIs, webhooks, and event-driven workers, I start with **Cloud Run**: zero cluster management, **scale-to-zero** billing per 100ms, built-in HTTPS/traffic splitting, native VPC Direct Egress (no Serverless VPC Access connector cost!), and GPU support for bursty inference. I graduate to **GKE Autopilot** when a team needs long-running stateful sockets, complex Kubernetes operators/CRDs, strict custom service mesh control, or high-density steady-state Spot utilization."*
+- **3-Minute Deep-Dive:**
+  > *"Cloud Run eliminates 80% of Kubernetes operational toil while running standard OCI containers (same Dockerfile you'd run in GKE — zero vendor lock-in!). In 2025–2026, two major upgrades expanded Cloud Run's reach: **Direct VPC Egress** (connects directly to your VPC/PSC without paying for dedicated Serverless VPC Access connector VMs and avoiding connector throughput bottlenecks) and **Cloud Run GPUs** (scale-to-zero L4 GPUs for bursty LLM/embedding inference). Key interview gotchas to mention: (1) **Cold starts** — mitigate with `min-instances >= 1` for latency-sensitive APIs (and CPU-always-allocated vs request-based billing math); (2) **Max request timeout** (up to 60 min) — not suited for multi-hour batch jobs (use **Cloud Run Jobs** or **GKE**); and (3) **Steady-state high RPS** — above a certain utilization threshold (often >60–70% constant CPU 24×7), **GKE + Spot/CUDs** becomes meaningfully cheaper per vCPU-second than Cloud Run."*
+
+### Script 9: Defense-in-Depth Data Exfiltration Protection (VPC Service Controls)
+- **60-Second Answer:**
+  > *"IAM alone stops *unauthorized* identities, **not** a compromised *authorized* identity from copying BigQuery tables or GCS buckets to their personal GCP project. To close that exfiltration gap, I wrap sensitive data projects inside a **VPC Service Controls (VPC-SC)** perimeter. VPC-SC creates a network-level identity boundary around managed Google APIs (`storage.googleapis.com`, `bigquery.googleapis.com`), restricting API calls to authorized private networks, `restricted.googleapis.com`, and explicit ingress/egress rules."*
+- **3-Minute Deep-Dive:**
+  > *"Think of IAM as 'who can touch this bucket' and VPC-SC as 'which *network & project boundary* can this API call travel between.' Even if an attacker steals a valid developer token or compromises a pod inside your perimeter, `gsutil cp gs://prod-pii/data.csv gs://attacker-personal-bucket/` is **blocked by VPC-SC** because the destination project sits outside the perimeter. Implementation best practices: (1) always roll out in **Dry-Run Mode** first (`spec` vs `status`), reviewing violation logs in Cloud Logging before enforcing; (2) route traffic via **`restricted.googleapis.com`** (`199.36.153.4/30`) or **PSC for Google APIs**; (3) minimize wildcard egress rules — whitelist exact `target_resource` project numbers and methods; and (4) use **Access Context Manager** conditions (corporate IP, device trust/BeyondCorp) for human engineers accessing the console."*
+
+### Script 10: Handling a Sudden 3× GCP Bill Spike (Principal FinOps Triage)
+- **60-Second Answer:**
+  > *"I triage GCP bill spikes immediately via **Cloud Billing Export to BigQuery** (never just the high-level console chart), breaking down delta cost by **`sku.description`**, **`project.id`**, and **`labels`**. The top 5 silent culprits are BigQuery On-Demand/autoscaling slot spikes, Cloud NAT `$0.045/GB` data processing, Cloud Logging ingestion (`$0.50/GiB`), over-provisioned Spanner/AlloyDB nodes, and uncleaned Artifact Registry/GCS snapshots. Then I implement immediate guardrails (caps, log exclusions, PGA/PSC) plus budget Pub/Sub alerts wired to Slack/PagerDuty."*
+- **3-Minute Deep-Dive:**
+  > *"In GCP, the Billing Export table in BigQuery is your single source of truth — you can isolate exact spikes down to the SKU, region, and hour in 30 seconds. Typical root causes: (1) **BigQuery** — an unpartitioned scheduled query or runaway `max_slots` autoscaling spike; (2) **Cloud NAT / Cross-Region Egress** — GKE pulling huge ML images or querying a multi-region bucket from another region without PGA/PSC; (3) **Cloud Logging** — verbose `DEBUG` logs exceeding the 50 GiB/month free tier (`$0.50/GiB` ingestion + retention); (4) **GKE Autopilot** — a deployment accidentally doubling `requests.cpu`/`requests.memory`; or (5) **Spanner** — autoscaler stuck high because of a hot-split sequential PK causing CPU saturation. After stopping the leak, I establish **FinOps governance**: mandatory project labels (`env`, `team`, `cost-center`), **Committed Use Discounts (CUDs)** for steady baselines (flexible spend-based CUDs for Compute/GKE/Cloud Run), **Budget Alerts → Pub/Sub → Cloud Function** for automated Slack alerts (and optional non-prod auto-kill), and monthly unit-cost tracking (`$/1M API calls`, `$/TB queried`)."*
+
+---
+
+## H.3 6 Interviewer Follow-Up Trap Chains
+
+### Trap Chain 1: Workload Identity Federation (WIF) Misconfiguration
+- **Initial Q:** *"We disabled Service Account JSON keys org-wide and switched GitHub Actions to GCP Workload Identity Federation. Is our CI/CD pipeline now secure?"*
+- **Trap Follow-Up 1:** *"Here is our WIF provider config: no `attribute_condition`, and IAM binding uses `principalSet://.../attribute.repository_owner/acme-corp`. What breaks?"*
+- **Trap Follow-Up 2:** *"You locked `attribute_condition` to `assertion.repository == 'acme-corp/payments' && assertion.ref == 'refs/heads/main'`. A developer opens a PR — why can they STILL potentially leak a secret or run code with elevated access?"*
+- **Winning Answer:**
+  > *"Without an **`attribute_condition`**, **any** OIDC token matching the issuer (even someone else's public GitHub repo!) can exchange tokens at your STS pool endpoint — burning quota or abusing any broad `principalSet` binding. Binding `repository_owner/acme-corp` lets *every* sandbox repo and dev branch in the org impersonate prod! Even after pinning `repository` + `refs/heads/main`, watch two subtle leaks: (1) **`pull_request_target`** executes base-branch workflow config against untrusted PR code if you checkout `github.event.pull_request.head.sha`; and (2) **re-using a single deploy SA** across staging and prod lets a compromised staging script touch prod. Fix: use **`environment:prod`** claims with required human reviewers, split `plan` (read-only) vs `apply` SAs, never checkout untrusted PR code in `pull_request_target`, and enforce short token TTLs + VPC-SC."*
+
+### Trap Chain 2: GKE Autopilot + Spot Preemption
+- **Initial Q:** *"Our CFO wants to move 100% of our GKE Autopilot cluster to Spot Pods to save 70% immediately. What do you say?"*
+- **Trap Follow-Up 1:** *"Okay, you used `ComputeClass` to prefer Spot with On-Demand fallback for your checkout service. During a zone-wide Spot reclamation, checkout pods get `SIGTERM` and drop in-flight payments. Why?"*
+- **Trap Follow-Up 2:** *"You bumped `terminationGracePeriodSeconds` to `120` to let payments finish — why did payments STILL get hard-killed at 30 seconds?"*
+- **Winning Answer:**
+  > *"Never run 100% Spot for revenue-critical or stateful singletons: keep a **minimum On-Demand baseline** (e.g., 20–30% or 1 replica per zone) and put stateless bursts, batch jobs, and async workers on Spot. On GCP, **Spot VM/Pod preemption only gives a 30-second warning** (not AWS's 2 minutes!) before GCE forcefully terminates the instance. Setting `terminationGracePeriodSeconds: 120` does **nothing** to extend Google's hardware preemption timer — the pod gets `SIGKILL` / VM vanishes at ~30s! Fix: keep `terminationGracePeriodSeconds <= 25s`, make checkout handlers **idempotent** with short timeouts (`<5–10s`), immediately fail `readinessProbe` on `SIGTERM` so the LB stops routing new traffic, and use Cloud Tasks / Pub/Sub dead-letter retries for async side effects."*
+
+### Trap Chain 3: BigQuery Editions Autoscaling Bill Shock
+- **Initial Q:** *"We moved from BigQuery On-Demand to Enterprise Edition with autoscaling (`baseline = 0`, `max_slots = 1600`) to 'optimize cost.' Next month's bill DOUBLED. How?"*
+- **Trap Follow-Up 1:** *"How did a team of only 10 analysts trigger 1,600 slots multiple times a day?"*
+- **Trap Follow-Up 2:** *"Now you lowered `max_slots = 200` and stopped the spike — why are Looker dashboards suddenly timing out for executives at 9:00 AM?"*
+- **Winning Answer:**
+  > *"Three BigQuery Edition traps hit simultaneously: (1) **Minimum 1-minute billing in 50-slot increments** — even a 4-second burst query that ramps to 800 slots bills you for a full 800 slot-minutes; (2) One unpartitioned `CROSS JOIN` or `SELECT *` without `require_partition_filter = true` triggers the autoscaler straight to `max_slots = 1600`; and (3) setting `baseline = 0` means interactive dashboards pay **5–15s cold ramp latency** on every morning burst. Fix: split **reservations by workload**: give executive BI dashboards a modest **warm `baseline`** (e.g., 50–100 slots) with moderate autoscaling + **BI Engine** caching, isolate heavy ad-hoc/ETL into a separate batch reservation (`baseline = 0`, strict `max_slots`), enable **clustering + partitioning** (`require_partition_filter = true`), and set per-user/project `maximum_bytes_billed` or slot usage alerts."*
+
+### Trap Chain 4: Cloud Spanner Multi-Region Performance & Hot Spots
+- **Initial Q:** *"We bought a 6-node Cloud Spanner multi-region (`nam-eur-asia1`) database for our new ticketing app. Writes are taking 180 ms and throughput is stuck at 1,500 TPS. Why?"*
+- **Trap Follow-Up 1:** *"Wait — we doubled the cluster to 12 nodes, and TPS barely moved! Why didn't adding nodes scale throughput?"*
+- **Trap Follow-Up 2:** *"What exact schema change unblocks horizontal scaling, and how do you cut our multi-region bill in half after that?"*
+- **Winning Answer:**
+  > *"First, 180 ms write latency in `nam-eur-asia1` is **speed-of-light physics** — synchronous TrueTime/Paxos consensus waits for round-trips across continents before acknowledging `COMMIT`. Second, doubling from 6 to 12 nodes didn't help because you have a **hot split** — almost certainly a monotonically increasing PK (`ticket_id` auto-increment or `created_at` timestamp prefix). Every new insert hits the **exact same single split server**, regardless of cluster size! Fix: switch to **UUIDv4**, **bit-reversed sequences**, or composite `(event_shard, id)` PKs so writes spread evenly across all splits (verify in **Key Visualizer** heatmaps!). Third, if 95% of your users are in North America, migrate from `nam-eur-asia1` to **`nam3`** (or Single-Region + read replicas) to cut write latency down to ~10–35 ms and slash cross-region compute/egress bills drastically."*
+
+### Trap Chain 5: AlloyDB AI (`pgvector`) vs Separate Vector DB
+- **Initial Q:** *"Our GenAI team wants to deploy Pinecone alongside Cloud SQL PostgreSQL to power a multi-tenant RAG chatbot. Do you approve?"*
+- **Trap Follow-Up 1:** *"They say `pgvector` inside Postgres is too slow and runs out of RAM at 20 million vectors with tenant RBAC filters. How does AlloyDB AI solve both?"*
+- **Trap Follow-Up 2:** *"What happens if you add a restrictive `WHERE tenant_id = 'acme'` filter on a top-10 ANN vector query — and how do you avoid returning only 2 results?"*
+- **Winning Answer:**
+  > *"I push back on adding a separate vector DB unless they exceed hundreds of millions/billions of vectors or need specialized hybrid search features not in Postgres — because a second DB introduces **dual-write consistency bugs, stale ACL/RBAC leaks after document deletion, and extra ops toil**. **AlloyDB AI** solves scale and RAM with Google's **ScaNN index** (tree-quantized ANN, much smaller RAM footprint & faster than HNSW) plus native `embedding()` SQL calls to Vertex AI. The classic filtered-ANN trap is **post-filtering under-recall**: grabbing global top-10 vectors first and *then* filtering `tenant_id = 'acme'` returns fewer than 10 results (or zero!). Fix: use **pre-filtering / iterative index scans** (supported in AlloyDB ScaNN & modern `pgvector` iterative scans) or **partition the table by `tenant_id` / region** so each index search stays dense, fast, and strictly tenant-isolated."*
+
+### Trap Chain 6: Cloud Armor + Global LB vs Route 53
+- **Initial Q:** *"Why not just save money and use DNS-based failover (like AWS Route 53) in front of regional GCP Load Balancers instead of the Global External Application Load Balancer + Cloud Armor?"*
+- **Trap Follow-Up 1:** *"Your team rolled out Cloud Armor OWASP CRS rules (`sqli-v33-stable`, `xss-v33-stable`) directly in `deny(403)` mode on Friday afternoon. Checkout conversions drop 18%. Why?"*
+- **Trap Follow-Up 2:** *"How do you safely handle L7 DDoS attacks targeting an expensive `/api/search` endpoint without blocking legitimate NAT-shared office users?"*
+- **Winning Answer:**
+  > *"DNS failover leaves a **5–30 minute outage tail** from resolvers ignoring low TTLs, and offers **zero L7 edge WAF/DDoS protection** — one small volumetric flood melts regional backends before DNS shifts. GXLB terminates at Google's nearest edge PoP over a single Anycast IP, rides Google's private fiber, and fails over in seconds with Cloud Armor blocking bad traffic at the edge. The 18% checkout drop happens because raw OWASP CRS rules trigger **false positives** on legitimate JSON payloads, GraphQL queries, addresses, or rich-text comments. Always deploy WAF rules in **`preview = true`** mode first, tune exclusions for offending rule IDs/paths, and adjust CRS sensitivity levels. Against L7 floods on `/api/search`, don't rely only on blunt IP blocks (breaks shared corporate NATs/mobile CGNAT) — combine **Adaptive Protection** (ML-generated dynamic signatures), **rate-based `throttle`** keyed by authenticated header/JWT/cookie + IP, and **reCAPTCHA Enterprise** challenges for suspicious bot scores."*
+
+---
+
+## H.4 Leveling / Bar-Raiser Rubric (Mid vs Senior vs Principal Architect)
+
+| Dimension | Mid-Level (L4/L5) | Senior Architect (L5/L6) | Principal Architect (L6/L7) |
+|---|---|---|---|
+| **Service Selection** | Picks right managed service (`Cloud Run`, `GKE`, `BigQuery`) | Articulates **Cloud Run vs Autopilot vs Standard** & **Cloud SQL vs AlloyDB vs Spanner** trade-offs | Challenges unnecessary complexity (rejects separate vector DB / multi-region Spanner when business RPO doesn't justify 3× cost) |
+| **FinOps Awareness** | Knows Spot VMs & CUDs reduce cost | Calculates **Editions slot-hour vs On-Demand**, **PSC vs Cloud NAT `$0.045/GB`**, **Spanner PU vs node** | Drives **Billing Export BigQuery analytics**, spend-based CUD portfolio, unit economics (`$/1M req`, `$/TB`), & org guardrails |
+| **Security & Zero Trust** | Mentions IAM roles, service accounts, private IPs | Uses **WIF + `attribute_condition`**, disables SA JSON keys, **VPC-SC** dry-run → enforce, `restricted.googleapis.com` | Designs **Org Policy hierarchy**, defense-in-depth exfiltration boundaries, BeyondCorp access, audit automation |
+| **Failure Mode Thinking** | Mentions multi-zone HA & Cloud Armor WAF | Names **hidden limits** (30s GCP Spot warning, Spanner hot splits, 1-min 50-slot floor, filtered-ANN under-recall) | Designs for **speed-of-light consensus latency, false-positive WAF outages, CGNAT fairness, & retry amplification** |
+| **Communication** | Walks through GCP console/Terraform steps | Leads with **60s exec summary**, compares GCP ↔ AWS cleanly (e.g., GXLB + Armor vs CloudFront + WAF) | Drives executive trade-off alignment across latency, SLA, compliance, & unit cost |
+
+### Instant "Strong Hire" vs "Reject" Signals
+
+- **Strong Hire Signals:**
+  - Explicitly corrects the **Route 53 vs GXLB + Cloud Armor** false equivalence (names CloudFront + WAF as the true peer).
+  - Calls out GCP's **30-second Spot preemption window** (vs AWS's 2 minutes) and its impact on graceful shutdown.
+  - Names exact FinOps levers: **PGA (free)**, **PSC vs `$0.045/GB` Cloud NAT**, **BigQuery physical storage billing**, **Spanner Processing Units**.
+  - Always rolls out **VPC-SC** and **Cloud Armor WAF** rules in **dry-run / `preview = true`** mode before enforcement.
+- **Instant Reject Signals:**
+  - Storing Service Account `.json` keys in GitHub secrets or omitting `attribute_condition` on WIF pools.
+  - Recommending **multi-region Cloud Spanner** for a regional CRUD app or using `AUTO_INCREMENT` PKs in Spanner.
+  - Claiming **VPC Peering** solves overlapping RFC 1918 CIDRs or scales transitively across 100 VPCs (that's **PSC**!).
+  - Turning on `deny(403)` OWASP CRS rules in production without preview/tuning, or ignoring NAT-shared user false positives.
+
+---
+
+## H.5 Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A Pairs)
+
+1. **Q:** Org policy constraint to ban static Service Account JSON keys across GCP?
+   **A:** `constraints/iam.disableServiceAccountKeyCreation`.
+2. **Q:** Two services involved in Workload Identity Federation token exchange?
+   **A:** **`sts.googleapis.com`** (JWT → federated token) and **`iamcredentials.googleapis.com`** (short-lived SA access token).
+3. **Q:** #1 WIF security mistake on GitHub Actions?
+   **A:** Omitting **`attribute_condition`** (allows external GitHub repos to hit your pool) or binding `repository_owner` instead of exact `repository` + `environment`.
+4. **Q:** Cloud NAT data processing fee per GB (why heavy API egress hurts)?
+   **A:** **`~$0.045/GB`** — eliminate for Google APIs with **PGA (free)** and for SaaS/Cloud SQL/AlloyDB with **PSC**.
+5. **Q:** Why does **Private Service Connect (PSC)** beat VPC Network Peering at enterprise scale?
+   **A:** Allows **overlapping CIDRs**, avoids peering limits (25/VPC), **unidirectional** consumer-to-producer access, no transitive-routing gaps.
+6. **Q:** How does GKE Autopilot bill you differently from GKE Standard?
+   **A:** Autopilot bills per **Pod resource request** (zero idle node waste); Standard bills per **GCE VM**.
+7. **Q:** GCP Spot VM/Pod preemption warning window (and required `terminationGracePeriodSeconds`)?
+   **A:** **30 seconds** (keep `terminationGracePeriodSeconds <= 25s` and make handlers idempotent!).
+8. **Q:** What Kubernetes CRD in GKE Autopilot lets you define Spot → On-Demand fallback chains?
+   **A:** **`ComputeClass`** CRD (pair with `cloud.google.com/gke-spot: "true"`).
+9. **Q:** BigQuery On-Demand price vs Editions autoscaling billing granularity?
+   **A:** On-Demand: **`$6.25/TiB` scanned**; Editions autoscaling: **50-slot increments**, **1-minute minimum**.
+10. **Q:** Two BigQuery Edition features unlocked only in **Enterprise Plus**?
+    **A:** **CMEK**, **99.99% SLA**, and **cross-region failover/DR**.
+11. **Q:** How do you prevent a single runaway query from spiking BigQuery autoscaling cost?
+    **A:** Cap **`max_slots`** per reservation, split interactive vs batch reservations, enforce `require_partition_filter = true`.
+12. **Q:** Why does **AlloyDB AI** use **ScaNN** instead of default HNSW on `pgvector`?
+    **A:** Tree-quantized ANN gives faster filtered similarity search with **dramatically smaller RAM footprint**, keeping vectors ACID-consistent with Postgres rows.
+13. **Q:** Approximate cost multiplier of Cloud Spanner **Multi-Region** vs Single-Region?
+    **A:** **`~3×`** (compute + storage + cross-region replication/egress) — buys 99.999% SLA & TrueTime external consistency.
+14. **Q:** Granular billing unit for sizing small Cloud Spanner instances below 1 full node?
+    **A:** **Processing Units (PU)** — `100 PU = 0.1 node` (scales from 100 to 900 PU before 1 full node).
+15. **Q:** #1 Cloud Spanner schema anti-pattern that prevents horizontal write scaling?
+    **A:** Sequential/monotonic PKs (`AUTO_INCREMENT`, `TIMESTAMP` prefix) — creates a **hot split**; fix with **UUIDv4** or bit-reversed sequences.
+16. **Q:** Fair AWS equivalent of GCP **Global External Application LB + Cloud Armor**?
+    **A:** **CloudFront + AWS WAF + Shield Advanced** (NOT Route 53 alone, which is DNS-only!).
+17. **Q:** How does GCP **Global External Application LB** avoid DNS TTL failover tails?
+    **A:** Uses a **single Anycast global IP** terminating at Google edge PoPs (GFEs) with instant data-plane cross-region health-check failover.
+18. **Q:** Safest way to roll out Cloud Armor OWASP CRS rules in production?
+    **A:** Start in **`preview = true`** mode, review false positives in Cloud Logging, tune rule exclusions, then flip to `deny(403)`.
+19. **Q:** What GCP control stops an *authorized* compromised identity from exfiltrating BigQuery/GCS to a personal project?
+    **A:** **VPC Service Controls (VPC-SC)** perimeter (roll out in **Dry-Run Mode** first + `restricted.googleapis.com`).
+20. **Q:** Where do you query exact SKU/project/label deltas during a sudden 3× GCP bill spike?
+    **A:** **Cloud Billing Export table in BigQuery** — never stop at the high-level console graph.
+
+---
+
+## H.6 Copy-Paste Interview-Ready Blueprints & Reference Configs (GCP)
+
+### Blueprint 1: Workload Identity Federation Pool & Provider (Terraform)
+
+```hcl
+resource "google_iam_workload_identity_pool" "github" {
+  workload_identity_pool_id = "github-actions-pool"
+  display_name              = "GitHub Actions OIDC Pool"
+}
+
+resource "google_iam_workload_identity_pool_provider" "github_oidc" {
+  workload_identity_pool_id          = google_iam_workload_identity_pool.github.id
+  workload_identity_pool_provider_id = "github-oidc"
+
+  attribute_mapping = {
+    "google.subject"       = "assertion.sub"
+    "attribute.repository" = "assertion.repository"
+    "attribute.env"        = "assertion.environment"
+  }
+
+  # CRITICAL: Without attribute_condition, ANY GitHub repo can hit this pool!
+  attribute_condition = "assertion.repository == 'acme-corp/payments-infra' && assertion.environment == 'production'"
+
+  oidc {
+    issuer_uri = "https://token.actions.githubusercontent.com"
+  }
+}
+
+resource "google_service_account_iam_member" "wif_bind" {
+  service_account_id = google_service_account.prod_deployer.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/acme-corp/payments-infra"
+}
+```
+
+### Blueprint 2: Private Service Connect vs Cloud NAT Traffic Flow
+
+```text
+Private GKE / GCE Subnet (PGA = ON, no external IPs)
+  ├── GCS / BigQuery / Artifact Reg ─► PGA / PSC Google APIs ($0 NAT fee; private.googleapis.com)
+  ├── VPC-SC Protected APIs ─────────► restricted.googleapis.com (199.36.153.4/30)
+  ├── Cloud SQL / AlloyDB / SaaS ────► PSC Endpoint ─► Producer Service Attachment (overlap-safe!)
+  └── Stripe / npm / Public Webhooks ► Cloud NAT (~$0.045/GB + egress, static NAT IPs)
+```
+
+### Blueprint 3: GKE Autopilot `ComputeClass` (Spot-First with On-Demand Fallback)
+
+```yaml
+apiVersion: cloud.google.com/v1
+kind: ComputeClass
+metadata:
+  name: spot-with-ondemand-fallback
+spec:
+  priorities:
+    - spot: true
+      machineFamily: n2d
+    - spot: true
+      machineFamily: t2d
+    - spot: true
+      machineFamily: c3
+    - spot: false
+      machineFamily: n2d
+  nodePoolAutoCreation:
+    enabled: true
+  whenUnsatisfiable: ScaleUpAnyway
+  activeMigration:
+    optimizeRulePriority: true
+```
+
+- **GCP Spot Shutdown Rule:** Preemption warning is **30 seconds** — keep `terminationGracePeriodSeconds: 25` and fail `readinessProbe` immediately on `SIGTERM`.
+
+### Blueprint 4: BigQuery Editions Reservations (Interactive BI vs Batch ETL)
+
+```hcl
+# Interactive BI: warm baseline avoids 5–15s cold ramp for executive dashboards
+resource "google_bigquery_reservation" "bi_interactive" {
+  name              = "bi-interactive"
+  location          = "US"
+  edition           = "ENTERPRISE"
+  slot_capacity     = 100 # warm baseline
+  autoscale {
+    max_slots = 400 # caps runaway dashboard spikes
+  }
+}
+
+# Batch ETL: zero baseline saves idle cost; strict max_slots prevents CROSS JOIN shocks
+resource "google_bigquery_reservation" "batch_etl" {
+  name              = "batch-etl"
+  location          = "US"
+  edition           = "ENTERPRISE"
+  slot_capacity     = 0
+  autoscale {
+    max_slots = 300
+  }
+}
+```
+
+### Blueprint 5: AlloyDB AI (`pgvector` + ScaNN + Vertex AI Embeddings)
+
+```sql
+-- Enable pgvector + Google's ScaNN tree-quantized ANN index
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS alloydb_scann;
+CREATE EXTENSION IF NOT EXISTS google_ml_integration;
+
+-- Generate & store embeddings directly inside AlloyDB (no external sync ETL!)
+ALTER TABLE knowledge_chunks ADD COLUMN embedding vector(768);
+
+UPDATE knowledge_chunks
+SET embedding = embedding('text-embedding-004', content)::vector
+WHERE embedding IS NULL;
+
+-- Build ScaNN index (faster + smaller RAM footprint than HNSW)
+CREATE INDEX idx_chunks_scann
+ON knowledge_chunks
+USING scann (embedding cosine)
+WITH (num_leaves = 1000);
+
+-- Tenant-isolated RAG similarity search (ACID-consistent with RBAC metadata)
+SELECT id, content, 1 - (embedding <=> embedding('text-embedding-004', $1)::vector) AS score
+FROM knowledge_chunks
+WHERE tenant_id = $2
+ORDER BY embedding <=> embedding('text-embedding-004', $1)::vector
+LIMIT 10;
+```
+
+### Blueprint 6: Cloud Spanner Hot-Spot-Free Schema (UUIDv4 + Interleaved Child)
+
+```sql
+-- GOOD: UUIDv4 spreads writes evenly across all splits (no hot-spot!)
+CREATE TABLE Orders (
+  OrderId    STRING(36) NOT NULL,
+  CustomerId STRING(36) NOT NULL,
+  TotalCents INT64 NOT NULL,
+  CreatedAt  TIMESTAMP NOT NULL OPTIONS (allow_commit_timestamp = true),
+) PRIMARY KEY (OrderId);
+
+-- Child rows co-located on the exact same split for zero-shuffle joins
+CREATE TABLE OrderItems (
+  OrderId  STRING(36) NOT NULL,
+  ItemSeq  INT64 NOT NULL,
+  Sku      STRING(64) NOT NULL,
+  Quantity INT64 NOT NULL,
+) PRIMARY KEY (OrderId, ItemSeq),
+  INTERLEAVE IN PARENT Orders ON DELETE CASCADE;
+```
+
+### Blueprint 7: Cloud Armor Safe Rollout (`preview = true` + Adaptive Protection)
+
+```hcl
+resource "google_compute_security_policy" "edge_waf" {
+  name = "prod-edge-waf"
+
+  # Roll out OWASP CRS in preview mode FIRST to prevent false-positive outages!
+  rule {
+    action   = "deny(403)"
+    priority = 1000
+    preview  = true
+    match {
+      expr {
+        expression = "evaluatePreconfiguredWaf('sqli-v33-stable', {'sensitivity': 2})"
+      }
+    }
+  }
+
+  # Rate-based throttle keyed per IP (protects /api/search without full hard ban)
+  rule {
+    action   = "throttle"
+    priority = 2000
+    match {
+      expr {
+        expression = "request.path.matches('^/api/search')"
+      }
+    }
+    rate_limit_options {
+      conform_action = "allow"
+      exceed_action  = "deny(429)"
+      enforce_on_key = "IP"
+      rate_limit_threshold {
+        count        = 60
+        interval_sec = 60
+      }
+    }
+  }
+
+  adaptive_protection_config {
+    layer_7_ddos_defense_config {
+      enable = true
+    }
+  }
+}
+```
+
+---
+
+## H.7 High-Signal GCP Diagnostic & Verification Commands
+
+```bash
+# 1. Verify org policy blocking Service Account JSON key creation
+gcloud resource-manager org-policies describe iam.disableServiceAccountKeyCreation \
+  --organization=<ORG_ID>
+
+# 2. Check Private Google Access status on all subnets in a VPC
+gcloud compute networks subnets list --network=prod-vpc \
+  --format="table(name,region,ipCidrRange,privateIpGoogleAccess)"
+
+# 3. Inspect BigQuery slot usage & top expensive jobs (last 24h)
+bq query --use_legacy_sql=false '
+SELECT job_id, user_email, total_bytes_billed/POW(1024,4) AS tib_billed,
+       total_slot_ms/1000 AS slot_sec
+FROM `region-us`.INFORMATION_SCHEMA.JOBS_BY_PROJECT
+WHERE creation_time > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)
+ORDER BY total_slot_ms DESC LIMIT 10;'
+
+# 4. Inspect Cloud Spanner instance config, Processing Units, and Edition
+gcloud spanner instances describe prod-spanner \
+  --format="value(config,processingUnits,nodeCount,edition)"
+
+# 5. Check Cloud Billing Export top SKU spikes in BigQuery
+bq query --use_legacy_sql=false '
+SELECT service.description, sku.description, ROUND(SUM(cost),2) AS total_usd
+FROM `<project>.<dataset>.gcp_billing_export_v1_<ID>`
+WHERE usage_start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY)
+GROUP BY 1,2 ORDER BY total_usd DESC LIMIT 15;'
+
+# 6. List VPC Service Controls perimeters (confirm dry-run vs enforced)
+gcloud access-context-manager perimeters list --policy=<POLICY_ID>
+```
+
+---
+
+## H.8 Whiteboard Decision Tree (5-Second Interview Lookup)
+
+```text
+Need CI/CD or Cross-Cloud Auth?
+  └─ Workload Identity Federation (WIF) + attribute_condition + disableServiceAccountKeyCreation.
+
+High Cloud NAT Bill / Private Connectivity?
+  ├─ Google APIs (GCS/BQ/PubSub)? ──► Private Google Access (FREE) or PSC Google APIs
+  ├─ Cloud SQL / AlloyDB / SaaS? ───► Private Service Connect (overlap-safe, unidirectional)
+  └─ Public external webhooks? ─────► Cloud NAT (keep strictly for residual internet egress)
+
+Compute Platform?
+  ├─ Stateless HTTP / bursty? ──────► Cloud Run (Direct VPC Egress, scale-to-zero, L4 GPUs)
+  ├─ Microservices, low SRE toil? ──► GKE Autopilot + ComputeClass (Spot Pods → On-Demand)
+  └─ Custom kernel / huge GPU? ─────► GKE Standard + Spot VMs + 3y CUDs
+
+Database / AI Choice?
+  ├─ Simple CRUD PG/MySQL? ─────────► Cloud SQL (Enterprise / Enterprise Plus)
+  ├─ High OLTP + HTAP + RAG AI? ────► AlloyDB + AlloyDB AI (pgvector + ScaNN + Vertex AI)
+  └─ Global 99.999% strong SQL? ────► Cloud Spanner (PU sizing, UUIDv4 PK, evaluate Dual vs Multi)
+
+Global Edge / DDoS / Failover?
+  └─ Global External App LB (Anycast GFE) + Cloud Armor (preview=true → enforce + Adaptive Protection)
+```

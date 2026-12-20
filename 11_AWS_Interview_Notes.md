@@ -1308,3 +1308,499 @@ filter @type = "REPORT"
 | *"I'll run Terraform apply locally with admin keys"* | *"CI/CD via **GitHub OIDC → short-lived STS role**, remote S3+lock state."* |
 | *"I'll encrypt 1 GB files directly with `kms:Encrypt`"* | *"KMS API limit is **4 KB** — always use **Envelope Encryption** (`GenerateDataKey`)."* |
 | *"I'll pick Multi-AZ RDS for zero-RPO cross-region DR"* | *"Multi-AZ is **same-region** HA only — use **Aurora Global DB** or **DynamoDB Global Tables** for cross-region DR."* |
+
+---
+
+# Crack the Interview: 2025–2026 Deep Research Expansion (AWS)
+
+> **Purpose:** High-signal senior/principal-level preparation reflecting 2025–2026 AWS architect interviews — FinOps unit economics, zero-static-key security, Kubernetes right-sizing, serverless distributed SQL, and deterministic multi-region failover.
+
+---
+
+## H.1 2025–2026 Cloud Architecture Shifts & FinOps Playbook
+
+### The 6 Biggest Shifts in AWS Architect Interviews (2025–2026)
+
+| Shift | Legacy Pattern (2020–2022) | 2025–2026 Interview Standard | Primary Metric / Cost Lever |
+|---|---|---|---|
+| **CI/CD Auth** | Long-lived IAM User access keys in GitHub/GitLab secrets | **OIDC Federation → STS `AssumeRoleWithWebIdentity`** with exact `sub` claims + permission boundaries | Blast radius = 15–60 min token; 0 rotated static keys |
+| **Private Egress** | All S3/ECR/Secrets traffic through NAT Gateways | **Gateway Endpoints ($0)** + **centralized Interface Endpoints (PrivateLink)** in Shared Services VPC | Eliminates `$0.045/GB` NAT processing + `$0.02/GB` cross-AZ fee |
+| **EKS Compute** | Cluster Autoscaler + homogeneous x86 Managed Node Groups | **Karpenter v1** (`NodePool`/`EC2NodeClass`) + **Spot diversification** + **Graviton3/4** multi-arch | 40–65% lower compute cost per RPS; sub-60s scale-out |
+| **Pod IAM** | IRSA with per-cluster OIDC provider & 4 KB trust policies | **EKS Pod Identity** (`pods.eks.amazonaws.com` + ABAC session tags); IRSA only for Fargate/edge | 1 IAM role across 50+ clusters; zero OIDC URL sprawl |
+| **Data Tier** | Provisioned RDS Multi-AZ + manual DynamoDB capacity | **DynamoDB On-Demand** (max throughput caps + warm throughput) + **Aurora Serverless v2** (scale-to-zero) / **Aurora DSQL** | Pay-per-request / ACU-second; active-active multi-region SQL |
+| **Multi-Region Failover** | Route 53 DNS failover with `TTL=60s` | **Global Accelerator (Anycast)** or **CloudFront Origin Groups** + **Route 53 ARC** routing controls | Failover RTO: `<30s` deterministic vs 5–30 min DNS cache tail |
+
+### NAT Gateway vs VPC Endpoints / PrivateLink Break-Even Math
+
+- **NAT Gateway:** `~$0.045/hr` (`~$32.85/mo` per AZ) + **`$0.045/GB`** data processed + **`$0.01/GB` each way** if traffic crosses AZs.
+- **S3 & DynamoDB Gateway Endpoints:** **`$0.00/hr` + `$0.00/GB`**. Enable in every route table on Day 1 — pure free savings.
+- **Interface Endpoints (PrivateLink):** `~$0.01/hr` (`~$7.30/mo` per AZ per service) + **`$0.01/GB`** (first 1 PB).
+- **Break-even formula (per AZ, per service):**
+  ```text
+  $7.30 + ($0.01 × GB) < ($0.045 × GB)
+  $7.30 < $0.035 × GB  ⟹  GB > 209 GB/month per AZ
+  ```
+- **Architect FinOps Rule:**
+  1. Always turn on **S3/DynamoDB Gateway Endpoints** immediately.
+  2. For services pushing `>209 GB/mo/AZ` (typically `ecr.dkr`, `logs`, `s3` via PrivateLink from on-prem, `kinesis`, `ssm`), attach dedicated Interface Endpoints.
+  3. Across **10+ spoke VPCs**, do **NOT** duplicate 15 Interface Endpoints × 3 AZs × 10 VPCs (`450 ENIs = $3,285/mo` idle). Centralize Interface Endpoints in a **Shared Services / Egress VPC** behind Transit Gateway with `private_dns_enabled = false` at spoke level and associate a central **Route 53 Private Hosted Zone (PHZ)** to every spoke VPC.
+
+### Karpenter + Spot + Graviton FinOps Checklist
+
+1. **Architecture:** Build multi-arch container images (`linux/amd64,linux/arm64`) with Docker `buildx` in CI; Graviton3/4 (`m7g`, `c7g`, `r7g`, `m8g`) yields ~20% lower on-demand unit cost and up to 30–40% better price-performance.
+2. **Karpenter `NodePool` Strategy:**
+   - Separate stateless web/API workloads (Spot-first, `capacity-type: ["spot", "on-demand"]`, weight bias via two NodePools) from stateful/singleton controllers (On-Demand only).
+   - Never pin a single instance type on Spot; allow broad `instance-category: ["c", "m", "r"]`, `instance-generation > 5`, `instance-cpu` ranges so Karpenter picks the deepest capacity pool (`price-capacity-optimized`).
+   - Enable **`disruption.consolidationPolicy: WhenEmptyOrUnderutilized`** with `consolidateAfter: 1m` (careful with JVM/ML pods that have slow warmup).
+   - Pair every deployment with **Pod Disruption Budgets (PDBs)** (`maxUnavailable: 1` or `minAvailable: 80%`) and `topologySpreadConstraints` across AZs so Spot interruptions (2-minute SQS/EventBridge notice) never drop an entire service.
+3. **Target Unit Metric:** Track **`$/million requests`**, **`$/GB egress`**, and **`CPU utilization p50/p95 after consolidation`** — not just total monthly AWS bill.
+
+### Quick Reference: DynamoDB On-Demand vs Aurora Serverless v2 vs Aurora DSQL
+
+| Dimension | DynamoDB On-Demand (2025+) | Aurora Serverless v2 | Aurora DSQL (2025 GA) |
+|---|---|---|---|
+| **Data Model** | Key-Value / Document (single-table design) | PostgreSQL / MySQL compatible | PostgreSQL compatible (distributed SQL) |
+| **Scaling Unit** | Request units (no pre-calc needed; supports `WarmThroughput` & `MaxRead/WriteRequestUnits` caps) | `0` to `256` ACUs (0.5 ACU steps; ~2 GiB RAM/ACU; scale-to-zero supported) | Serverless; auto-scales compute & storage independently |
+| **Multi-Region** | Global Tables (active-active, **eventual** cross-region by default; strong read option added) | Global Database (active-passive, `<1s` async replication, ~1 min failover) | Active-active multi-region with **strong consistency** (Time Sync clocks + OCC) |
+| **Key Gotcha** | Hot partition cap (`3,000 RCU / 1,000 WCU` per partition); `Scan` wastes budget | Cold wake-up (~15s) from `0 ACU`; needs RDS Proxy for connection spikes | Early GA feature gaps (limited PG DDL/FKs/triggers); OCC retry storms on hot rows |
+| **Best Fit** | Unpredictable traffic, ultra-low single-digit ms KV lookups, serverless APIs | Spiky relational apps, dev/staging idle DBs, tenant-per-cluster SaaS | Global financial ledgers, high-availability active-active transactional apps |
+
+---
+
+## H.2 10 Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+### Script 1: OIDC Federation for CI/CD (Zero Static Keys)
+- **60-Second Answer:**
+  > *"We eliminated long-lived IAM User keys from CI/CD by federating GitHub Actions directly with AWS IAM via OIDC. The workflow exchanges a signed GitHub JWT at `sts:AssumeRoleWithWebIdentity` for a 15-to-60-minute STS session token. We lock down the trust policy using exact `aud` (`sts.amazonaws.com`) and exact `sub` claims like `repo:org/service:environment:production` — never org-wide wildcards. We attach a least-privilege role plus an IAM Permissions Boundary and guard production applies behind GitHub Environment required reviewers and SCPs."*
+- **3-Minute Deep-Dive:**
+  > *"First, we register the OIDC identity provider `token.actions.githubusercontent.com` in AWS IAM; AWS now verifies GitHub's root CA via its trusted store so thumbprint drift isn't an outage risk. Second, in the IAM trust policy, we enforce `StringEquals` on `aud` and strict `sub` matching — for example, separating `pull_request` (read-only `terraform plan` role) from `ref:refs/heads/main` or `environment:prod` (`apply` role). A huge security trap is using `StringLike` with `repo:my-org/*` or forgetting the branch/environment suffix, which lets any forked or unreviewed PR branch assume prod. Third, we enforce `aws:TagSession` or external IDs where needed, cap `MaxSessionDuration` at 3600s, and use short-lived STS credentials in a **multi-account** setup where CI assumes a runner role in a tooling account that pivots into isolated target accounts via least-privilege deployment roles. Finally, we block static key creation organization-wide via AWS Config rules and SCPs denying `iam:CreateAccessKey` outside break-glass exceptions, and monitor CloudTrail for any `AssumeRoleWithWebIdentity` calls with unexpected `sub` values."*
+
+### Script 2: Eliminating NAT Gateway Costs with VPC Endpoints & PrivateLink
+- **60-Second Answer:**
+  > *"Whenever I see high NAT Gateway bills, I split egress into three buckets: AWS services with free Gateway Endpoints (S3 and DynamoDB), high-volume AWS APIs that justify Interface Endpoints via PrivateLink, and true public-internet egress. Gateway Endpoints are completely free and remove S3/DynamoDB from NAT immediately. Interface Endpoints cost ~$7.30/month per AZ plus $0.01/GB instead of $0.045/GB on NAT — so the break-even is around 209 GB/month per AZ per service. Across many VPCs, we centralize Interface Endpoints behind Transit Gateway with Route 53 Private Hosted Zones so we don't pay idle ENI fees in every spoke."*
+- **3-Minute Deep-Dive:**
+  > *"I start with VPC Flow Logs queried in Athena, grouping `bytes` by destination IP/service (cross-referencing AWS `ip-ranges.json`) and checking whether traffic crosses AZs (`$0.02/GB` round-trip penalty on top of NAT). Step one is enabling Gateway Endpoints for S3 and DynamoDB in every private route table — zero cost, instant win, especially for EMR/Glue/EKS/container layers. Step two is auditing the top NAT talkers: typically `ecr.dkr`, `logs`, `monitoring`, `ssm`, and `secretsmanager`. For each service pushing over ~209 GB/month per AZ, PrivateLink Interface Endpoints pay for themselves while also keeping traffic off the public internet. Step three is avoiding 'endpoint sprawl': if we have 25 workload VPCs, putting 10 endpoints × 3 AZs in each costs `750 ENIs ≈ $5,475/month` before a single byte flows. Instead, we deploy one set of endpoints per AZ in a centralized Shared Services VPC, disable `private_dns_enabled` on the endpoint, create Route 53 Private Hosted Zones for each service domain, and associate those PHZs with every spoke VPC. Finally, we keep **one NAT Gateway per AZ** for residual public internet traffic to preserve AZ fault isolation and avoid cross-AZ NAT charges."*
+
+### Script 3: Karpenter + Spot + Graviton FinOps Architecture
+- **60-Second Answer:**
+  > *"We moved from Cluster Autoscaler to Karpenter v1 combined with Spot diversification and Graviton3/4 ARM nodes, cutting EKS compute spend by roughly 50–60%. Unlike Cluster Autoscaler, Karpenter calls EC2 Fleet directly to launch right-sized nodes in under a minute and continuously consolidates underutilized pods. We isolate stateless services on Spot-first `NodePools` across multiple instance families (`c`, `m`, `r`), keep stateful or slow-start workloads on On-Demand, and ship multi-arch container images via `buildx` so Graviton runs seamlessly."*
+- **3-Minute Deep-Dive:**
+  > *"Cluster Autoscaler forces you to pre-define rigid ASGs/Managed Node Groups, which wastes memory/CPU on bin-packing mismatches and slows scale-out. Karpenter watches unschedulable pods directly, computes exact CPU/RAM/GPU/topology constraints, and provisions the cheapest matching EC2 instance via `EC2NodeClass` and `NodePool`. For FinOps, we layer three levers: (1) **Spot diversification** — constraining by `instance-category`, `instance-generation > 5`, and `capacity-type: ["spot"]` on weighted NodePools so Karpenter uses `price-capacity-optimized` pools and automatically falls back to On-Demand if Spot capacity dries up. (2) **Consolidation** — `consolidationPolicy: WhenEmptyOrUnderutilized` with `consolidateAfter: 1m`, guarded by PDBs and `do-not-disrupt` annotations on batch jobs that can't checkpoint. (3) **Graviton** — building `linux/amd64,linux/arm64` manifests in CI lets us adopt `m7g`/`c7g`/`r7g` immediately with ~20% lower unit price and better throughput-per-vCPU. On interruptions, we enable SQS + EventBridge Spot interruption handling for 2-minute graceful drains (`preStop` sleep + SIGTERM + ALB deregistration delay tuning). We measure success with OpenCost/Kubecost on `$/million requests`, not just raw EC2 spend."*
+
+### Script 4: EKS Pod Identity vs IRSA
+- **60-Second Answer:**
+  > *"For new EKS clusters, I default to **EKS Pod Identity** over IRSA. IRSA ties every IAM role's trust policy to a specific cluster's OIDC provider URL, which breaks reusability across 50 clusters and hits the 4,096-byte IAM trust policy limit. EKS Pod Identity runs a lightweight DaemonSet agent that calls the EKS Auth API with a single cluster-agnostic trust principal (`pods.eks.amazonaws.com`), supports cross-cluster role reuse, and adds automatic ABAC session tags (`eks-cluster-name`, `kubernetes-namespace`, `kubernetes-service-account`). I still use IRSA for EKS Fargate or hybrid workloads that can't run the DaemonSet."*
+- **3-Minute Deep-Dive:**
+  > *"Under IRSA, kubelet mounts a projected OIDC JWT token and the AWS SDK calls `sts:AssumeRoleWithWebIdentity`. The operational pain shows up at multi-cluster scale: every cluster has its own OIDC issuer URL, so either you duplicate IAM roles per cluster or cram dozens of OIDC statements into one trust policy until you hit the 4 KB limit. With EKS Pod Identity, you install the `eks-pod-identity-agent` DaemonSet once, create an IAM role trusting `pods.eks.amazonaws.com` (with `sts:AssumeRole` and `sts:TagSession`), and bind `(cluster, namespace, serviceAccount) → roleArn` via the EKS API (`CreatePodIdentityAssociation`). The agent intercepts credential requests on a link-local endpoint (`169.254.170.23`), calls `eks-auth:AssumeRoleForPodIdentity`, and returns short-lived creds. That unlocks **ABAC** — one IAM role can grant S3 prefix access scoped dynamically to `aws:PrincipalTag/kubernetes-namespace`, collapsing hundreds of per-team roles into a few templates. Two caveats to call out in interviews: (1) AWS SDKs must be recent enough to support the container credentials endpoint, and (2) Fargate doesn't run DaemonSets, so Fargate pods still need IRSA."*
+
+### Script 5: DynamoDB On-Demand Scaling & Guardrails
+- **60-Second Answer:**
+  > *"With DynamoDB's late-2024 50% On-Demand price drop plus configurable max throughput caps and warm throughput pre-warming, On-Demand is now my default for most new workloads — including predictable spiky apps. The two things interviewers test are **cost runaway protection** and **hot partition physics**: I always set `MaxReadRequestUnits`/`MaxWriteRequestUnits` to cap DDoS/bug spend, pre-warm known traffic launches with `WarmThroughput`, and still design composite partition/sort keys with high cardinality because a single partition caps out at ~3,000 RCU or ~1,000 WCU regardless of billing mode."*
+- **3-Minute Deep-Dive:**
+  > *"Historically, On-Demand was ~6–7x more expensive than Provisioned at steady utilization and doubled capacity slowly during flash-sale spikes. Today, two updates changed the calculus: (1) base On-Demand pricing dropped significantly, shrinking the break-even gap so teams no longer burn engineering hours tuning Auto Scaling policies for variable traffic; (2) **Account/Table-level Max Throughput** caps prevent a rogue retry loop or DDoS from generating a $100k weekend bill; and (3) **Warm Throughput** lets you pre-warm a table before a major launch so you don't hit initial scaling throttling. However, On-Demand never fixes bad key design. If you have a single tenant or celebrity `user_id` taking 5,000 RPS writes, that single partition throttles at ~1,000 WCU. The fix is write sharding (appending a random suffix `0..N` to PK and scatter-gather reading) or caching hot reads in DAX/ElastiCache. Finally, for Global Tables, remember multi-region replication uses replicated WCUs (rWCUs) and conflict resolution is last-writer-wins unless you enforce application-level versioning/optimistic locks."*
+
+### Script 6: Aurora Serverless v2 (Scale-to-Zero) vs Provisioned vs RDS Proxy
+- **60-Second Answer:**
+  > *"I use Aurora Serverless v2 when workloads have high peak-to-average ratios (like spiky B2B SaaS, bursty batch ETL, or idle dev/staging environments) because it scales seamlessly in 0.5 ACU steps (~2 GiB RAM/ACU) and supports **scale-to-zero** for non-prod. I always pair it with **RDS Proxy** for Lambda/serverless clients to prevent connection exhaustion. For flat, 24×7 predictable production databases, Provisioned Reserved Instances still beat Serverless v2 by ~30–50% on pure compute cost."*
+- **3-Minute Deep-Dive:**
+  > *"Aurora Serverless v2 bills per ACU-second and scales vertically in-place without dropping connections or failing over. The 2024–2025 addition of **scale-to-zero (`min_capacity = 0`)** made it killer for ephemeral PR preview environments and staging DBs, with a ~15-second cold wake-up penalty when the first connection hits. For production, I set a safe floor (e.g., `min_capacity = 2–4 ACU`) so the InnoDB/Postgres buffer pool stays warm and p99 latency doesn't spike when traffic returns after an idle night. The classic interview trap is **connection limits**: Postgres `max_connections` scales with instance memory/ACU, so if 500 concurrent Lambdas hit a 2 ACU database, they exhaust connections before ACU even finishes scaling. **RDS Proxy** multiplexes those connections smoothly, masks brief failovers, and enables IAM DB authentication without embedding passwords. Before picking Serverless v2, always run the break-even math: if your DB averages >55% utilization 24×7, Provisioned Graviton (`db.r7g`) + 1-year/3-year RI wins easily on unit cost."*
+
+### Script 7: Aurora DSQL — When to Use It & Trade-Offs
+- **60-Second Answer:**
+  > *"Aurora DSQL is AWS's serverless, active-active multi-region, PostgreSQL-compatible distributed SQL database with **strong consistency**. It decouples query processors, adjudicators (conflict resolution), journal (durable log), and storage crossbars using Amazon Time Sync hardware clocks and optimistic concurrency control (OCC). I'd pick it for global transactional systems needing zero-RPO active-active writes without managing shards or ACUs — while watching out for OCC retry storms on hot-row contention and early PostgreSQL feature compatibility limits."*
+- **3-Minute Deep-Dive:**
+  > *"Traditional Aurora gives you multi-AZ synchronous HA within one region, and Global Database gives you `<1s` async replication across regions (meaning RPO > 0 and single-region write leader). DSQL solves the CAP trade-off differently: every transaction gets a commit timestamp from synchronized hardware clocks (similar in spirit to Google Spanner's TrueTime). Because it uses **optimistic concurrency control (OCC)** instead of distributed 2PL locks, read-only queries run lock-free against snapshots, and writes only check for row/key conflicts at commit time in the **Adjudicator** layer. That gives seamless active-active multi-region writes with strong isolation (snapshot isolation) and zero instance/ACU sizing. Where would I *not* use it? (1) Workloads with extreme hot-row contention (e.g., a single global inventory counter updated 5,000 times/sec) — OCC aborts trigger retry storms unless you shard the counter. (2) Lift-and-shift legacy Postgres apps that depend heavily on triggers, stored procedures, foreign keys, extensions, or advisory locks that DSQL restricts. In an interview, framing it as **DSQL vs Aurora Global DB vs DynamoDB Global Tables** immediately signals Principal-level depth."*
+
+### Script 8: Multi-Region Failover — Route 53 vs Global Accelerator vs CloudFront
+- **60-Second Answer:**
+  > *"Route 53 DNS failover is cheap and works well when a 5–30 minute RTO tail from rogue DNS resolver caching is acceptable. When I need **deterministic sub-30-second failover**, I put **AWS Global Accelerator** (Anycast static IPs over the AWS backbone, TCP/UDP L4) in front of regional ALBs — or **CloudFront with Origin Groups** for HTTP(S) L7 apps that also need edge caching and AWS WAF. I always combine regional failover with **Route 53 Application Recovery Controller (ARC)** routing controls so failover works even if the AWS control plane is degraded."*
+- **3-Minute Deep-Dive:**
+  > *"The #1 mistake candidates make is saying 'I'll set Route 53 TTL to 10 seconds and get 10-second failover.' In reality, enterprise DNS resolvers, JVMs, and mobile carriers frequently ignore low TTLs and cache records for 5–30 minutes — leaving a blackhole tail during outages. **Global Accelerator** solves that completely by handing clients two static Anycast IPs terminated at the nearest AWS edge PoP; traffic rides AWS's private backbone to healthy regional ALBs, and health-check failover happens inside AWS's data plane in seconds with zero DNS change. Global Accelerator also supports **traffic dials (0–100%)** for smooth regional drains during maintenance. The trade-off is cost (~$0.025/hr fixed + DT-Premium per-GB) and that it operates at L4 (so WAF attaches to the regional ALBs, not the edge). For web/API HTTP(S) traffic, **CloudFront + AWS WAF + Origin Groups** often beats both: you get L7 edge WAF/DDoS protection, caching, TLS termination at the edge, and automatic failover on 5xx/timeouts. For disaster recovery readiness, never rely on mutating DNS/IaC via control-plane APIs during a `us-east-1` outage — use **ARC data-plane routing controls** hosted across 5 independent regional endpoints."*
+
+### Script 9: Designing Zero-Trust Service-to-Service Auth on AWS
+- **60-Second Answer:**
+  > *"I enforce defense-in-depth with three layers: identity at the workload layer (EKS Pod Identity or Lambda execution roles, never shared secrets), encryption/auth in transit (mTLS via **VPC Lattice** or Istio Ambient Mesh with private CA), and least-privilege network segmentation (security groups + Lattice auth policies + private subnets). Every database call uses IAM DB auth or auto-rotated Secrets Manager credentials, and every cross-account call uses STS temporary creds scoped with SCPs."*
+- **3-Minute Deep-Dive:**
+  > *"Classic perimeter security ('trusted VPC') fails once an attacker compromises a single pod. Zero-trust starts by giving every microservice a distinct cryptographic identity — via EKS Pod Identity for Kubernetes or IAM Roles Anywhere for on-prem/hybrid workloads. At the service communication layer, **Amazon VPC Lattice** has become a compelling managed alternative to operating full Istio across EKS/ECS/Lambda: it handles service discovery, L7 routing, TLS, and **SigV4 IAM-based auth policies** between services across VPCs and accounts without managing Transit Gateway CIDR overlaps or sidecar CPU overhead. For databases, I prefer IAM DB authentication (15-min tokens) for RDS/Aurora or automatic 30-day rotation in Secrets Manager for legacy apps. Finally, every outbound call is constrained to private endpoints/egress allowlists, and IMDSv2 (`HttpTokens: required`, hop limit `1` on EC2 so containers can't steal node role creds) is enforced via SCP/Launch Templates."*
+
+### Script 10: Handling a Sudden 3× AWS Bill Spike (Principal FinOps Triage)
+- **60-Second Answer:**
+  > *"I triage bill spikes in three time horizons: **stop the bleeding today** (Cost Explorer/CUR anomaly + dimension breakdown by usage type, checking NAT GW bytes, CloudWatch ingestion, S3 requests, DynamoDB throttles/scans, and unattached EBS/EIPs), **architectural fixes this sprint** (Gateway Endpoints, log level/retention tuning, S3 Intelligent-Tiering/Lifecycle, Karpenter consolidation), and **governance permanently** (AWS Budgets/Cost Anomaly Detection to Slack/PagerDuty, mandatory cost-allocation tags, and unit-economics dashboards like `$/1k orders`)."*
+- **3-Minute Deep-Dive:**
+  > *"First, never look only at the service total ('EC2 went up'). Open **Cost and Usage Report (CUR) / Cost Explorer** grouped by **`UsageType`** and **`Operation`** over daily granularity. In 80% of real incidents, the culprit is one of five silent multipliers: (1) **Data transfer / NAT Gateway** — cross-AZ microservice chatter (`Regional-Bytes`) or un-routed S3 uploads; (2) **CloudWatch Logs ingestion** (`$0.50/GB`) from a noisy debug loop or health-check spam; (3) **S3 `PUT`/`LIST`/`GET` requests** from Spark/Athena tiny-file storms or missing lifecycle expiry on versioned buckets; (4) **DynamoDB** accidental `Scan` or missing GSI causing hot read loops; or (5) **KMS API calls** without **S3 Bucket Keys** (Bucket Keys cut KMS request costs by up to 99%). After patching the immediate leak, I check commitment coverage: Compute Savings Plans (1-yr/3-yr no/partial upfront) for baseline ECS/EKS/Lambda, reserving Spot strictly for fault-tolerant bursts. Finally, I wire **Cost Anomaly Detection** with automated alerts and embed FinOps reviews into RFCs so every new design states estimated `$/month` at 1× and 10× traffic."*
+
+---
+
+## H.3 6 Interviewer Follow-Up Trap Chains
+
+### Trap Chain 1: PrivateLink & Multi-VPC Egress
+- **Initial Q:** *"Our NAT Gateway bill just hit \$18,000/month across 12 VPCs. How do you eliminate it?"*
+- **Trap Follow-Up 1:** *"Okay, you added Gateway Endpoints for S3/DynamoDB, and NAT dropped to \$10k. Most remaining traffic is ECR, Secrets Manager, and CloudWatch Logs. Why not just deploy those 3 Interface Endpoints in all 12 VPCs × 3 AZs?"*
+- **Trap Follow-Up 2:** *"Wait — if you centralize them in one Shared Services VPC with Transit Gateway, doesn't `private_dns_enabled = true` break resolution from the spoke VPCs? How do you actually make DNS work?"*
+- **Winning Answer:**
+  > *"Deploying `3 endpoints × 3 AZs × 12 VPCs = 108 ENIs (~$788/mo)` just for those 3 services is still cheaper than heavy NAT traffic, **but** as soon as you scale to 12–15 services it explodes to thousands/month in idle ENI fees. Even more importantly, **TGW itself charges `$0.02/GB` data processing** — so I always run the exact math: if a spoke pushes `>500 GB/mo` to ECR, keep the endpoint local to that spoke; for low-volume spokes, centralize in the Shared Services VPC. For centralized DNS, you MUST set **`private_dns_enabled = false`** on the Interface Endpoint, create a **Route 53 Private Hosted Zone** (e.g., `secretsmanager.us-east-1.amazonaws.com`) with an Alias record pointing to the central endpoint, and **associate that PHZ with every spoke VPC** (via RAM or CLI across accounts)."*
+
+### Trap Chain 2: EKS Spot + Karpenter Reliability
+- **Initial Q:** *"How do you cut our EKS bill in half without hurting p99 latency or uptime?"*
+- **Trap Follow-Up 1:** *"You moved 80% of our checkout API to Spot with Karpenter. During peak traffic, AWS reclaims 30% of our Spot nodes at once — how do you stop 502 errors?"*
+- **Trap Follow-Up 2:** *"Your `preStop` hook sleeps 15 seconds, but your pod is still getting killed mid-request and ALB is sending traffic to terminating IPs. What exact timing invariant did you miss?"*
+- **Winning Answer:**
+  > *"First, prevent mass simultaneous reclamation by **diversifying across 10+ instance types/families/sizes** (`c/m/r`, gen 5–7) using `price-capacity-optimized`, and keep a **baseline floor on On-Demand** (e.g., 20–30% or 1 replica per AZ via weighted `NodePools`/topology constraints) so checkout never goes dark. Second, the classic Kubernetes + ALB timing bug is: `terminationGracePeriodSeconds` must be **greater than** `preStop sleep + max in-flight request drain + ALB deregistration delay margin`, and **`readinessProbe` fails immediately on `SIGTERM`** so endpoints detach cleanly while `preStop` runs (typically `preStop: sleep 15s`, `ALB deregistration_delay: 20–30s`, `terminationGracePeriodSeconds: 60s`). And never forget: Spot interruption warning is **120 seconds** — keep `terminationGracePeriodSeconds <= 90s` so the app finishes draining before forced kill."*
+
+### Trap Chain 3: DynamoDB On-Demand Hot Partition
+- **Initial Q:** *"We switched our flash-sale orders table to DynamoDB On-Demand so it 'scales infinitely.' Why did we still get `ProvisionedThroughputExceededException`?"*
+- **Trap Follow-Up 1:** *"We raised `MaxWriteRequestUnits` and pre-warmed `WarmThroughput` to 50,000 WCU. It STILL throttled on a single customer's org ID. Why?"*
+- **Trap Follow-Up 2:** *"If you shard the partition key `ORG#123#0..9`, how do you efficiently list the latest 20 orders for `ORG#123` without making your read latency explode?"*
+- **Winning Answer:**
+  > *"On-Demand and `WarmThroughput` scale **table-level** aggregate capacity by splitting partitions over time — they cannot break the **physical single-partition ceiling** (`~3,000 RCU / ~1,000 WCU` per partition). A single hot org key saturates one partition regardless of billing mode. For write sharding (`ORG#123#<shard 0..9>`), reads do a **parallel scatter-gather `Query`** across all 10 shards (`Limit=20` per shard, sorted descending by timestamp SK), then merge-sort top-20 in application memory — latency is `max(single shard latency)` ≈ 5–10 ms, not 10× slower. For massive lists, maintain a materialized summary/feed item via DynamoDB Streams or offload read-heavy feeds to OpenSearch/ElastiCache."*
+
+### Trap Chain 4: GitHub Actions OIDC Security Leak
+- **Initial Q:** *"We replaced IAM keys in GitHub Actions with OIDC federation. Are we completely safe from supply-chain compromise?"*
+- **Trap Follow-Up 1:** *"Look at this trust policy: `StringLike: { "token.actions.githubusercontent.com:sub": "repo:acme-corp/*" }`. What's the exact attack path?"*
+- **Trap Follow-Up 2:** *"You fixed it to `repo:acme-corp/infra:ref:refs/heads/main`. What happens when a malicious developer modifies `.github/workflows/deploy.yml` in a PR and triggers a `pull_request_target` workflow?"*
+- **Winning Answer:**
+  > *"With `repo:acme-corp/*`, **any repo, any branch, and any PR** (even in a sandbox repo or dev branch) can assume the production IAM role. Even after scoping to `main`, `pull_request_target` runs in the base repo's context with access to prod privileges — if it checks out untrusted PR head code and executes `npm test` or `terraform plan`, the PR executes arbitrary code with the prod role! The fix: (1) scope `sub` to a **GitHub Environment** (`repo:acme-corp/infra:environment:prod`) with mandatory human approval rules and branch protection; (2) **never** check out untrusted PR code in `pull_request_target`; (3) split read-only `plan` role from write `apply` role; and (4) enforce an **IAM Permissions Boundary + SCP** so even a compromised deploy role cannot delete CloudTrail, disable GuardDuty, or escalate itself to `AdministratorAccess`."*
+
+### Trap Chain 5: Multi-Region Failover & Control-Plane Dependency
+- **Initial Q:** *"Design an active-passive multi-region failover between `us-east-1` and `us-west-2` with RTO < 2 minutes."*
+- **Trap Follow-Up 1:** *"Your failover runbook calls `aws route53 change-resource-record-sets` from a Lambda in `us-east-1`. `us-east-1` experiences a full IAM/Route 53 control-plane outage. What happens?"*
+- **Trap Follow-Up 2:** *"Even when your ARC routing control flips traffic in 30 seconds, your Aurora Global DB failover finishes — now half your customers hit HTTP 500s. What did you forget about `us-west-2`?"*
+- **Winning Answer:**
+  > *"Never depend on the AWS control plane (or a Lambda in the failed region!) to execute failover. Use **Global Accelerator** (or Route 53 ARC **data-plane** routing controls distributed across 5 independent regional endpoints) so traffic shifts without calling `us-east-1` APIs. Once traffic hits `us-west-2`, the three classic 'cold DR' failures are: (1) **unwarmed compute** (ASG/EKS scale-out takes 5–10 min — keep pilot-light minimum warm capacity or Karpenter pre-warmed); (2) **hardcoded secrets/KMS/SSM** not replicated to `us-west-2` (use KMS multi-region keys + Secrets Manager replication); and (3) **stale connection pools** pointing at the old reader endpoint or read-only Aurora replica before `failover-global-cluster` completes promotion. Prove it works with **quarterly game days** executing real failover in production."*
+
+### Trap Chain 6: Aurora DSQL vs Classic Aurora / Postgres
+- **Initial Q:** *"Our CTO read about Aurora DSQL and wants to migrate our monolith PostgreSQL database to it this quarter for 'active-active multi-region.' How do you respond?"*
+- **Trap Follow-Up 1:** *"Suppose we migrated just our payments ledger table. Under peak checkout, 30% of transactions fail with serialization/conflict errors. Why?"*
+- **Trap Follow-Up 2:** *"Our team retries those failed transactions in a tight `while` loop without jitter. What happens next, and how do you architect it cleanly?"*
+- **Winning Answer:**
+  > *"First, push back diplomatically on a blind monolith migration: DSQL is phenomenal for greenfield/decomposed global transactional services, **not** lift-and-shift monoliths relying on unsupported PG extensions, foreign keys, triggers, or stored procedures — plus active-active multi-region adds **cross-region commit latency** on every write. Second, 30% serialization errors happen because DSQL uses **optimistic concurrency control (OCC)**: multiple concurrent writers modifying the same hot row (e.g., global merchant balance or inventory counter) abort at commit time in the Adjudicator. Third, tight retries without jitter cause a **retry storm (metastable failure)** that amplifies load and drives throughput toward zero. Fix: (1) retry with **exponential backoff + full jitter** and a strict retry cap; (2) **eliminate hot rows** by sharding counters (`merchant_balance_shard_0..15`) or batching ledger appends (append-only journal + async aggregation); and (3) if the app only needs same-region HA + `<1s` DR, **Aurora Global Database** avoids OCC rework entirely."*
+
+---
+
+## H.4 Leveling / Bar-Raiser Rubric (Mid vs Senior vs Principal Architect)
+
+| Dimension | Mid-Level (L4/L5) | Senior Architect (L5/L6) | Principal Architect (L6/L7) |
+|---|---|---|---|
+| **Service Selection** | Lists AWS services accurately (`EKS`, `RDS`, `NAT GW`) | Compares 2 options with clear pros/cons (e.g., IRSA vs Pod Identity, AGA vs Route 53) | Frames **business constraints, team maturity, lock-in, & migration cost**; rejects shiny tools when simpler wins |
+| **FinOps Awareness** | Knows Spot is cheaper than On-Demand; mentions S3 lifecycle | Calculates **break-even math** (e.g., 209 GB/mo NAT vs PrivateLink, 55% ACU vs RI) | Drives **unit economics** (`$/1M req`, `$/tenant`), org-wide governance, and multi-year Savings Plan portfolio |
+| **Security & Zero Trust** | Mentions IAM least privilege, KMS, private subnets | Implements **OIDC exact `sub` claims**, ABAC session tags, IMDSv2, VPC Endpoints, Secrets rotation | Designs **multi-account guardrails** (Control Tower, SCPs, Permissions Boundaries, ARC/break-glass recovery) |
+| **Failure Mode Thinking** | Covers Multi-AZ HA and basic health checks | Names **hidden limits** (4 KB IAM trust policy, 1000 WCU hot partition, DNS TTL tail, `preStop`/ALB race) | Designs for **gray failures, control-plane outages, retry storms, metastable collapse**, and game-day drills |
+| **Communication** | Explains implementation steps linearly | Leads with **60s exec summary**, structures trade-offs cleanly, proactively calls out risks | Commands the whiteboard, adapts depth to interviewer, drives alignment across eng/security/finance |
+
+### Instant "Strong Hire" vs "Reject" Signals
+
+- **Strong Hire Signals:**
+  - Volunteers exact **failure boundaries and limits** before being asked (e.g., NAT cross-AZ fee, hot partition cap, DNS TTL caching, OCC conflict retry).
+  - Writes down **back-of-the-envelope FinOps math** rather than waving hands with *"it's cheaper."*
+  - Explicitly states **when NOT to use** the trendy solution (e.g., when *not* to use Aurora DSQL, Karpenter consolidation, or multi-region active-active).
+  - Connects architecture directly to **blast radius, RTO/RPO, and operational toil**.
+- **Instant Reject Signals:**
+  - Suggesting static IAM keys, `0.0.0.0/0` security groups, or wildcard `repo:org/*` OIDC trust policies.
+  - Confusing **Multi-AZ RDS** (same-region HA) with **cross-region DR** or assuming **Route 53 TTL=10s** guarantees 10s failover.
+  - Claiming *"DynamoDB On-Demand never throttles"* or *"Karpenter Spot never causes downtime."*
+  - Defending a bad initial choice defensively when the interviewer introduces a realistic constraint (e.g., `us-east-1` control-plane outage).
+
+---
+
+## H.5 Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A Pairs)
+
+1. **Q:** Why use GitHub Actions OIDC instead of IAM Access Keys?
+   **A:** Short-lived STS tokens (15–60 min), zero static secrets to leak/rotate, scoped via exact `aud` + `sub` claims.
+2. **Q:** What is the #1 OIDC trust-policy mistake in AWS?
+   **A:** Using `StringLike` with `repo:org/*` or omitting `:environment:prod` / branch filter — lets any repo/PR assume prod.
+3. **Q:** Which two VPC Endpoints are completely `$0/hr` and `$0/GB`?
+   **A:** **S3** and **DynamoDB Gateway Endpoints**.
+4. **Q:** Break-even volume per AZ where an Interface Endpoint beats a NAT Gateway?
+   **A:** **`~209 GB/month per AZ`** (`$7.30 / ($0.045 - $0.01)`).
+5. **Q:** How do you share centralized Interface Endpoints across 20 spoke VPCs cleanly?
+   **A:** Set `private_dns_enabled = false`, create central **Route 53 Private Hosted Zones**, and associate PHZs with each spoke VPC.
+6. **Q:** Why keep 1 NAT Gateway per AZ instead of 1 NAT Gateway total?
+   **A:** Eliminates single-AZ blast radius **and** avoids `$0.02/GB` cross-AZ data transfer penalty.
+7. **Q:** Why does Karpenter beat Cluster Autoscaler on cost & speed?
+   **A:** Calls EC2 Fleet directly (sub-60s, no ASG rigidity), right-sizes per pod, and actively consolidates underutilized nodes.
+8. **Q:** What's the Spot interruption warning window, and best pool allocation strategy?
+   **A:** **2 minutes** (via EventBridge/SQS); use **`price-capacity-optimized`** across broad instance families (`c`/`m`/`r`).
+9. **Q:** Typical cost/price-perf win from moving EKS workloads to Graviton3/4?
+   **A:** ~20% lower on-demand price, up to **30–40% better price-performance** (requires multi-arch container images).
+10. **Q:** Biggest reason to adopt **EKS Pod Identity** over **IRSA**?
+    **A:** Cluster-agnostic trust (`pods.eks.amazonaws.com`) reuses 1 IAM role across clusters, avoids 4 KB OIDC trust limit, adds ABAC session tags.
+11. **Q:** Where do you still need IRSA instead of EKS Pod Identity?
+    **A:** **EKS Fargate** (cannot run `eks-pod-identity-agent` DaemonSet) or non-EKS web-identity workloads.
+12. **Q:** What physical limit still throttles DynamoDB On-Demand even with `WarmThroughput`?
+    **A:** Single-partition cap: **`~3,000 RCU / ~1,000 WCU`** — hot keys require write sharding or caching.
+13. **Q:** Two 2024–2025 DynamoDB On-Demand guardrails every architect should enable?
+    **A:** **`MaxReadRequestUnits` / `MaxWriteRequestUnits`** (spend cap) and **`WarmThroughput`** (pre-warming).
+14. **Q:** Memory size of 1 Aurora Serverless v2 ACU, and scale-to-zero wake-up time?
+    **A:** **`~2 GiB RAM`** (plus proportional CPU/network); scale-to-zero wakes in **`~15 seconds`**.
+15. **Q:** Why pair Lambda + Aurora Serverless v2 with **RDS Proxy**?
+    **A:** Prevents connection exhaustion during concurrency spikes, masks brief failovers, and supports IAM DB auth.
+16. **Q:** How does **Aurora DSQL** achieve active-active multi-region strong consistency?
+    **A:** Synchronized hardware clocks (Amazon Time Sync) + decoupled Adjudicator using **Optimistic Concurrency Control (OCC)** (no distributed 2PL locks).
+17. **Q:** Biggest failure mode when migrating hot-row workloads to Aurora DSQL?
+    **A:** **OCC conflict aborts → retry storms** if retries lack exponential backoff + full jitter or hot keys aren't sharded.
+18. **Q:** Why does `Route 53 TTL = 10s` still fail to deliver 10-second failover?
+    **A:** Corporate ISPs, resolvers, and JVMs ignore ultra-low TTLs and cache records for **5–30 minutes**.
+19. **Q:** Route 53 vs **Global Accelerator** vs **CloudFront Origin Groups**?
+    **A:** Route 53 = cheap DNS (slow tail); AGA = Anycast L4 TCP/UDP (`<30s` deterministic); CloudFront = edge L7 HTTP(S) + caching + AWS WAF.
+20. **Q:** What prevents a `us-east-1` control-plane outage from breaking your multi-region failover?
+    **A:** **Route 53 ARC data-plane routing controls** (5 independent regional endpoints) — never rely on `us-east-1` control-plane APIs during failover.
+
+---
+
+## H.6 Copy-Paste Interview-Ready Blueprints & Reference Configs (AWS)
+
+### Blueprint 1: GitHub Actions OIDC Trust Policy (Least-Privilege Production)
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "Federated": "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+      },
+      "Action": "sts:AssumeRoleWithWebIdentity",
+      "Condition": {
+        "StringEquals": {
+          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+          "token.actions.githubusercontent.com:sub": "repo:acme-corp/payments-infra:environment:production"
+        }
+      }
+    }
+  ]
+}
+```
+
+### Blueprint 2: Centralized Shared-Services Interface Endpoint Pattern (Zero Endpoint Sprawl)
+
+```text
+Spoke VPC A (10.10.0.0/16) ─┐
+Spoke VPC B (10.20.0.0/16) ─┼─► Transit Gateway ─► Shared Services VPC (10.0.0.0/16)
+Spoke VPC C (10.30.0.0/16) ─┘        │               ├── Interface Endpoints (ECR, Logs, Secrets, SSM)
+                                     │               │   private_dns_enabled = false
+  Route 53 PHZ associated            │               └── NAT Gateway (1 per AZ) → residual internet
+  with every spoke VPC ──────────────┘                   (Gateway Endpoints for S3/DynamoDB in EVERY spoke!)
+```
+
+### Blueprint 3: Karpenter v1 `NodePool` (Spot-First + Graviton + Consolidation)
+
+```yaml
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: general-spot-graviton
+spec:
+  weight: 80
+  template:
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default-al2023
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["spot"]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["arm64", "amd64"]
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: ["c", "m", "r"]
+        - key: karpenter.k8s.aws/instance-generation
+          operator: Gt
+          values: ["5"]
+        - key: karpenter.k8s.aws/instance-size
+          operator: NotIn
+          values: ["nano", "micro", "small", "metal"]
+      expireAfter: 168h # 7-day automatic node rotation for fresh AMI/CVEs
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 1m
+    budgets:
+      - nodes: "10%"
+  limits:
+    cpu: "400"
+    memory: 800Gi
+```
+
+### Blueprint 4: EKS Pod Identity IAM Trust Policy + ABAC Namespace Isolation
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "pods.eks.amazonaws.com" },
+      "Action": ["sts:AssumeRole", "sts:TagSession"]
+    }
+  ]
+}
+```
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "NamespaceScopedS3Prefix",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::acme-app-data/${aws:PrincipalTag/kubernetes-namespace}/*",
+        "arn:aws:s3:::acme-app-data"
+      ],
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["${aws:PrincipalTag/kubernetes-namespace}/*"]
+        }
+      }
+    }
+  ]
+}
+```
+
+### Blueprint 5: DynamoDB On-Demand Guardrails (Terraform)
+
+```hcl
+resource "aws_dynamodb_table" "orders" {
+  name         = "prod-orders"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "PK"
+  range_key    = "SK"
+
+  attribute {
+    name = "PK"
+    type = "S"
+  }
+  attribute {
+    name = "SK"
+    type = "S"
+  }
+
+  on_demand_throughput {
+    max_read_request_units  = 10000
+    max_write_request_units = 5000
+  }
+
+  warm_throughput {
+    read_units_per_second  = 4000
+    write_units_per_second = 2000
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+
+  deletion_protection_enabled = true
+}
+```
+
+### Blueprint 6: Aurora Serverless v2 with Scale-to-Zero (Non-Prod) vs Warm Floor (Prod)
+
+```hcl
+resource "aws_rds_cluster" "app" {
+  cluster_identifier = "app-aurora-pg"
+  engine             = "aurora-postgresql"
+  engine_mode        = "provisioned"
+  engine_version     = "16.6"
+  deletion_protection = var.env == "prod" ? true : false
+
+  serverlessv2_scaling_configuration {
+    # Non-prod: 0 ACU enables scale-to-zero (~15s wake-up)
+    # Prod: keep warm floor >= 2 ACU so buffer pool stays hot
+    min_capacity             = var.env == "prod" ? 2.0 : 0.0
+    max_capacity             = var.env == "prod" ? 32.0 : 4.0
+    seconds_until_auto_pause = var.env == "prod" ? null : 300
+  }
+
+  iam_database_authentication_enabled = true
+  storage_encrypted                   = true
+}
+```
+
+### Blueprint 7: Graceful Spot Drain Invariants (EKS + ALB Target Group)
+
+```yaml
+spec:
+  terminationGracePeriodSeconds: 60 # Must be <= 90s (Spot notice is 120s)
+  containers:
+    - name: api
+      lifecycle:
+        preStop:
+          exec:
+            # Give ALB + kube-proxy time to stop sending new requests
+            command: ["/bin/sh", "-c", "sleep 15"]
+      readinessProbe:
+        httpGet:
+          path: /healthz/ready
+          port: 8080
+        periodSeconds: 5
+        failureThreshold: 2
+```
+
+- **ALB Target Group setting:** `deregistration_delay.timeout_seconds = 25` (beats default `300s`!).
+- **Invariant:** `terminationGracePeriodSeconds (60s) > preStop (15s) + deregistration_margin (25s) + in-flight request drain (15s)` and `< 120s` Spot kill deadline.
+
+---
+
+## H.7 High-Signal AWS Diagnostic & Verification Commands
+
+```bash
+# 1. Inspect top NAT Gateway talkers via Athena (VPC Flow Logs)
+# Query SUM(bytes) grouped by dstaddr, action where action='ACCEPT'
+
+# 2. Check existing EKS Pod Identity Associations
+aws eks list-pod-identity-associations --cluster-name prod-eks
+
+# 3. Verify IMDSv2 enforcement on an EC2 instance
+aws ec2 describe-instances --instance-ids i-0123456789abcdef0 \
+  --query "Reservations[].Instances[].MetadataOptions"
+
+# 4. Inspect DynamoDB table billing mode, warm throughput, and max caps
+aws dynamodb describe-table --table-name prod-orders \
+  --query "Table.{Billing:BillingModeSummary,OnDemandCap:OnDemandThroughput,Warm:WarmThroughput}"
+
+# 5. Check Route 53 ARC routing control states across data-plane endpoints
+aws route53-recovery-cluster get-routing-control-state \
+  --endpoint-url https://<arc-endpoint>.route53-recovery-cluster.us-west-2.amazonaws.com \
+  --routing-control-arn arn:aws:route53-recovery-control::123456789012:controlpanel/.../routingcontrol/...
+
+# 6. Check Karpenter NodePool status & Spot consolidation events
+kubectl get nodepools,ec2nodeclasses
+kubectl get events --field-selector reason=Disrupted,reason=Nominated --sort-by=.lastTimestamp
+
+# 7. Audit KMS / S3 Bucket Key usage to verify KMS cost optimization
+aws s3api get-bucket-encryption --bucket acme-prod-bucket
+```
+
+---
+
+## H.8 Whiteboard Decision Tree (5-Second Interview Lookup)
+
+```text
+Need CI/CD AWS Auth?
+  └─ Always OIDC Federation → STS (exact aud + sub + env approval). Never static keys.
+
+High NAT Gateway Bill?
+  ├─ S3 / DynamoDB? ─────────► Gateway Endpoint ($0/hr, $0/GB)
+  ├─ >209 GB/mo/AZ AWS API? ─► Local Interface Endpoint (PrivateLink)
+  └─ Many low-volume VPCs? ──► Shared Services VPC + TGW + PHZ (private_dns_enabled=false)
+
+EKS Compute Strategy?
+  ├─ Stateless / variable? ──► Karpenter v1 + Spot (c/m/r, gen>5) + Graviton + consolidation
+  └─ Stateful / singleton? ──► On-Demand NodePool + PDB + topologySpreadConstraints
+
+Database Choice?
+  ├─ KV / unpredictable? ────► DynamoDB On-Demand + MaxThroughput cap + WarmThroughput
+  ├─ Spiky PG / dev idle? ───► Aurora Serverless v2 + RDS Proxy (scale-to-zero non-prod)
+  ├─ Steady 24×7 PG? ────────► Provisioned Aurora Graviton (r7g) + 1y/3y RI
+  └─ Active-active global PG?► Aurora DSQL (avoid hot rows; retry with exp backoff + jitter)
+
+Multi-Region Failover?
+  ├─ 5–30 min RTO ok? ───────► Route 53 DNS + ARC routing controls
+  ├─ TCP/UDP <30s RTO? ──────► Global Accelerator (Anycast static IPs) + regional ALBs/WAF
+  └─ HTTP(S) + WAF + cache? ─► CloudFront Origin Groups + AWS WAF + Shield Advanced
+```

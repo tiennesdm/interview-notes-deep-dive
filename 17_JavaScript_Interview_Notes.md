@@ -1524,3 +1524,488 @@ function memoize(fn, keyFn = (...args) => JSON.stringify(args)) {
 
 ---
 *End of JavaScript Interview Bible.*
+
+
+---
+
+# Crack the Interview: 2025–2026 Deep Research Expansion
+
+> **Why this section exists:** Modern JS interviews (2025–2026) no longer stop at `var`/`let`/`const`, basic closures, and `debounce`. Interviewers test whether you write **idiomatic ES2024–ES2025 code**, understand **Web Streams and cancellation**, spot **subtle Promise/Event Loop rejection traps**, and can reason about **runtime semantics across V8, browsers, and Node.js 22+**.
+
+---
+
+## 1. 2025–2026 Language Shifts & Migration Traps
+
+### 1.1 Feature-by-Feature Cheatsheet & Gotchas
+
+| Feature | Spec / Support | What It Replaces | #1 Interview / Migration Trap |
+| --- | --- | --- | --- |
+| `Object.groupBy(items, cb)` | ES2024 | `arr.reduce(...)` grouping | Returns a **null-prototype object** (`Object.create(null)`): `grouped.hasOwnProperty(...)` throws! Use `Object.hasOwn(grouped, k)` or `Map.groupBy` for non-string keys. |
+| `Map.groupBy(items, cb)` | ES2024 | Grouping by object/symbol keys | Keys use `SameValueZero` (objects matched by reference, not value). |
+| `Promise.withResolvers()` | ES2024 | `let resolve, reject; new Promise((r, j) => { ... })` | Calling `resolve`/`reject` *synchronously* inside an outer `try` won't be caught by the Promise—only errors inside a `new Promise` executor auto-reject. |
+| Set Methods (`union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`) | ES2025 | Manual `[...a].filter(x => b.has(x))` | Argument can be **any Set-like** (`{ size, has, keys }`), not just a `Set`. `intersection` iterates the **smaller** collection for speed; passing a custom `keys()` that mutates state is unsafe. |
+| `Array.fromAsync(iterable, mapFn?)` | ES2024 (Stage 4 / V8) | `for await (const x of iter) out.push(x)` | Unlike `Promise.all(arr)`, `Array.fromAsync` awaits elements **sequentially** (preserving order and backpressure), NOT concurrently! Use `Promise.all` when you want parallel fetches. |
+| `Iterator` Helpers (`Iterator.from`, `.map`, `.filter`, `.take`, `.drop`, `.flatMap`, `.toArray`, `.reduce`, `.find`, `.some`, `.every`, `.forEach`) | ES2025 | Eager array chains `.filter().map().slice(0, 5)` | **Single-use & lazy.** Once consumed (e.g., `.toArray()`), the iterator is exhausted. Works on infinite generators (`nats().filter(even).take(5).toArray()`). Does **not** work on async iterators (separate proposal). |
+| `using` / `await using` (`Symbol.dispose`, `Symbol.asyncDispose`, `DisposableStack`, `AsyncDisposableStack`) | Stage 3→4 (2025, Chrome 134+/V8/TS 5.2+) | `try { ... } finally { resource.close(); }` | Disposal runs in **LIFO (reverse)** order at block exit. If both the body AND `dispose()` throw, JS wraps both in a **`SuppressedError`** (`err.error`, `err.suppressed`) instead of swallowing the original error! |
+| `Error.isError(val)` | Stage 3→4 (2025, Safari/Chrome/Node 24+) | `val instanceof Error` | `instanceof Error` **fails across realms** (iframes, Node `vm`, `node:test` contexts). `Error.isError()` checks the internal `[[ErrorData]]` slot (works cross-realm, and ignores plain objects pretending with `name`/`message`). |
+| `AbortSignal.any(signals)` | Living Standard (Node 20+/Browsers) | Manual `addEventListener('abort', ...)` forwarding | First aborted signal wins and propagates its `reason`. Beware **memory leaks** if passing a long-lived parent signal without scoping—listeners stay alive while the derived signal is referenced (browsers/Node use weak refs internally in modern engines, but older polyfills leak). |
+| `AbortSignal.timeout(ms)` | Living Standard (Node 17.3+/Browsers) | `setTimeout(() => ctrl.abort(), ms)` + `clearTimeout` | Aborts with a **`DOMException` named `"TimeoutError"`**, NOT `"AbortError"`! Checking only `err.name === "AbortError"` misses timeouts. |
+| `Promise.try(fn, ...args)` | ES2025 | `new Promise(res => res(fn()))` or `Promise.resolve().then(fn)` | Synchronously invokes `fn` *and* catches sync throws into a rejected Promise—unlike `Promise.resolve().then(fn)` which delays execution by one microtask. |
+| `RegExp.escape(str)` | ES2025 | Hand-rolled `str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')` | Escapes safely for **character classes** and **Unicode sets (`v` flag)** too, not just basic regex literals. |
+
+### 1.2 Web Streams & Backpressure Migration Traps (Node.js & Browser)
+
+Legacy Node.js streams (`stream.Readable`) are being unified around **WHATWG Web Streams** (`ReadableStream`, `WritableStream`, `TransformStream`) for Fetch, Edge runtimes, Deno, Bun, and Cloudflare Workers.
+
+```js
+// Idiomatic Web Stream pipeline with timeout + cancellation + backpressure
+const controller = new AbortController();
+const signal = AbortSignal.any([
+  controller.signal,
+  AbortSignal.timeout(10_000),
+]);
+
+const res = await fetch("https://api.example.com/ndjson", { signal });
+if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+
+const reader = res.body
+  .pipeThrough(new TextDecoderStream())
+  .pipeThrough(
+    new TransformStream({
+      transform(chunk, ctrl) {
+        for (const line of chunk.split("\n")) {
+          if (line.trim()) ctrl.enqueue(JSON.parse(line));
+        }
+      },
+    })
+  )
+  .getReader();
+
+try {
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    await processRecord(value); // Backpressure pauses upstream when buffer fills
+  }
+} finally {
+  reader.releaseLock(); // Always release lock if breaking early (or cancel())
+}
+```
+
+**Top 4 Web Stream Migration Traps:**
+1. **Forgetting to consume or cancel `res.body`:** Leaves the underlying TCP connection busy (connection pool exhaustion in Node `undici` / browsers).
+2. **`pipeThrough` buffer bug with chunk boundaries:** In the snippet above, a JSON line can split across two TCP chunks. Production code must keep a `remainder` string buffer and flush it in `flush(ctrl)`.
+3. **`tee()` memory explosion:** `stream.tee()` creates two branches; if one branch reads slowly (or never reads), the fast branch **buffers the entire stream in memory**.
+4. **Node `stream.Readable.fromWeb` / `toWeb`:** When bridging Express/Fastify/fs streams to Fetch bodies, errors on one side don't automatically destroy the other unless you use `pipeline` or explicit `AbortSignal`.
+
+### 1.3 Explicit Resource Management (`using` & `SuppressedError`)
+
+```js
+function openConnection(name) {
+  console.log("open:", name);
+  return {
+    query(sql) {
+      throw new Error(`Query failed on ${name}`);
+    },
+    [Symbol.dispose]() {
+      console.log("close:", name);
+      throw new Error(`Close failed on ${name}`);
+    },
+  };
+}
+
+try {
+  using db1 = openConnection("primary");
+  using db2 = openConnection("replica");
+  db2.query("SELECT 1");
+} catch (err) {
+  // LIFO order: closes replica, then primary!
+  // Wait: BOTH body and db2.dispose() threw, AND db1.dispose() ran!
+  console.log(err instanceof SuppressedError); // true
+  // Chain wraps errors so NOTHING is silently lost:
+  // SuppressedError(error = db1 close err, suppressed = SuppressedError(db2 close err, query err))
+}
+```
+
+---
+
+## 2. 10 Verbatim "60-Second Answer vs 3-Minute Deep-Dive" Scripts
+
+### Script 1: `Object.groupBy` & `Map.groupBy`
+- **60-Second Answer:**
+  > "`Object.groupBy` and `Map.groupBy` are ES2024 replacements for grouping with `Array.prototype.reduce`. `Object.groupBy` returns a null-prototype object keyed by strings or symbols, which avoids prototype collisions like `'toString'` or `'constructor'`. `Map.groupBy` returns a `Map`, which preserves any key type—objects, numbers, or booleans—without string coercion."
+- **3-Minute Deep-Dive:**
+  > "Because `Object.groupBy` returns `Object.create(null)`, calling `groups.hasOwnProperty('admin')` throws a `TypeError`; you must use `Object.hasOwn(groups, 'admin')` or `'admin' in groups`. Also, it accepts *any* iterable—not just Arrays—so you can pass a `Set` or generator directly. Internally, both use `GroupBy` which coerces keys via `ToPropertyKey` for `Object.groupBy` (so `1` and `'1'` collide) and `SameValueZero` for `Map.groupBy` (so `NaN` equals `NaN` and object keys compare by identity). In performance-sensitive paths, engines avoid the intermediate spread-copy anti-pattern (`{ ...acc, [k]: [...(acc[k] ?? []), item] }`) that accidentally turned `reduce` into O(n²)."
+
+### Script 2: `Promise.withResolvers()`
+- **60-Second Answer:**
+  > "`Promise.withResolvers()` is an ES2024 helper that returns `{ promise, resolve, reject }` directly, replacing the awkward `let resolve, reject; const promise = new Promise((r, j) => { resolve = r; reject = j; });` pattern. It's ideal for deferreds, one-shot event waiters, request/response correlation maps, and worker RPC queues."
+- **3-Minute Deep-Dive:**
+  > "There are two subtle wins and one trap. First, TypeScript ergonomics: you no longer need definite assignment assertions (`resolve!`) or widening to `((v: T) => void) | undefined`. Second, it works cleanly on subclasses because it uses `this` (so `MyPromise.withResolvers()` instantiates `MyPromise`). The trap is error handling: inside a `new Promise((resolve, reject) => { ... })` executor, a synchronous throw automatically calls `reject`. With `Promise.withResolvers()`, the setup code runs *outside* the executor, so a synchronous throw escapes the function unless you wrap it in `try { ... } catch (e) { reject(e); }`. Also, never create a deferred and forget to settle it—unsettled Promises can pin closure variables and GC graphs indefinitely."
+
+### Script 3: ES2025 Set Methods
+- **60-Second Answer:**
+  > "ES2025 adds seven math-style methods directly on `Set.prototype`: `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, and `isDisjointFrom`. All four combinators return a new `Set` without mutating the receiver, and all seven accept any Set-like object—anything with a numeric `size`, a `has()` method, and a `keys()` method."
+- **3-Minute Deep-Dive:**
+  > "The spec actually optimizes iteration order: `intersection(other)` compares `this.size` and `other.size` and iterates over the **smaller** one while probing the larger one with `.has()`. That drops time complexity from O(|A|) to O(min(|A|, |B|)). Similarly, `isSubsetOf` short-circuits immediately in O(1) if `this.size > other.size`. Because the Set-like protocol works with objects like `Map` (Wait: `Map` has `size`, `has`, `keys`!) or lazy DB-backed wrappers, you don't have to materialize a temporary `Set` for lookups. The subtle trap is that `keys()` and `has()` must be pure—mutating the receiver or argument mid-iteration can produce inconsistent results."
+
+### Script 4: `Array.fromAsync` vs `Promise.all`
+- **60-Second Answer:**
+  > "`Array.fromAsync` collects values from an async iterable—or a sync iterable of promises—into a plain array, returning a Promise. The crucial difference from `Promise.all` is concurrency: `Array.fromAsync` awaits each element **sequentially**, whereas `Promise.all` awaits all promises **concurrently**."
+- **3-Minute Deep-Dive:**
+  > "That sequential behavior is deliberate. Async iterables are pull-based streams (like paginated APIs or DB cursors); you can't pull item 2 before item 1 yields, and sequential awaiting respects backpressure. If you pass an array of already-started Promises, `Array.fromAsync` still awaits them one by one in index order—which means if Promise #2 rejects before Promise #1 settles, Promise #2 can temporarily become an **unhandled rejection**! So for arrays of independent async tasks, always prefer `Promise.all` (or `Promise.allSettled`). Use `Array.fromAsync` for async generators, `ReadableStream`s, or converting paginated cursors into arrays in tests/scripts."
+
+### Script 5: Lazy `Iterator` Helpers (ES2025)
+- **60-Second Answer:**
+  > "ES2025 adds lazy functional methods directly to `Iterator.prototype`—like `.map()`, `.filter()`, `.take()`, `.drop()`, `.flatMap()`, `.find()`, and `.toArray()`. Unlike Array methods, they don't allocate intermediate arrays on every step and can operate on infinite generators by stopping as soon as `.take(n)` or `.find()` is satisfied."
+- **3-Minute Deep-Dive:**
+  > "Every intermediate helper returns a new `IteratorHelper` object wrapping the source iterator; no work runs until a terminal consumer (`.toArray()`, `.reduce()`, `.forEach()`, `.some()`, `.every()`, `.find()`, or a `for..of` loop) pulls values. That changes performance from O(k·n) memory allocations to O(1) extra memory per element. Two big traps in interviews: (1) Iterators are **single-use**—calling `.toArray()` twice returns `[]` the second time; (2) They are for **sync** iterators only, and you wrap custom iterables with `Iterator.from(iterable)`. Also, exceptions propagate lazily during consumption, not when you construct `.map(fn)`."
+
+### Script 6: Explicit Resource Management (`using` / `await using`)
+- **60-Second Answer:**
+  > "`using` and `await using` bring deterministic cleanup (like Python's `with` or C#'s `using`) to JavaScript. When a variable declared with `using` leaves its block scope, JS automatically calls `[Symbol.dispose]()` (or `[Symbol.asyncDispose]()` for `await using`) in reverse declaration order—even if an exception or `return` exits the block early."
+- **3-Minute Deep-Dive:**
+  > "For dynamic numbers of resources (like looping over files), you use `DisposableStack` or `AsyncDisposableStack` with `.use()`, `.adopt(resource, cleanupFn)`, or `.defer(cb)`. A great senior-level detail is error preservation: with manual `try/finally`, an error thrown in `finally` completely **replaces** the original error from `try`. With `using`, both errors are chained into a `SuppressedError` where `.error` is the newest disposal error and `.suppressed` is the original error. Also, `await using` inserts an implicit `await` at block exit, which means disposal yields a microtask tick before returning to the caller."
+
+### Script 7: `AbortSignal.any` & `AbortSignal.timeout`
+- **60-Second Answer:**
+  > "`AbortSignal.timeout(ms)` creates a self-cleaning timeout signal without manual `setTimeout`/`clearTimeout` boilerplate. `AbortSignal.any([sigA, sigB])` composes multiple cancellation sources—like a user Cancel button, React unmount, and a 5-second timeout—into one signal that aborts as soon as any input aborts."
+- **3-Minute Deep-Dive:**
+  > "Two common production bugs: first, `AbortSignal.timeout(ms)` aborts with `DOMException('...', 'TimeoutError')`, while `controller.abort()` defaults to `'AbortError'`. Your `catch` block must inspect `err.name` (or `signal.reason`) carefully so you don't accidentally swallow timeouts as 'user cancelled'. Second, when you pass `AbortSignal.any` into a retry loop or fan-out, distinguish *parent cancellation* (stop retrying immediately) from *per-attempt timeout* (retryable with backoff). Always pass `signal` down to `fetch`, `ReadableStream`, and event listeners (`addEventListener('click', fn, { signal })`)—that's the cleanest way to eliminate leak-prone `removeEventListener` cleanup code."
+
+### Script 8: `Error.isError` & Cross-Realm Safety
+- **60-Second Answer:**
+  > "`Error.isError(value)` reliably checks whether any value is a genuine Error instance—even across realms like iframes, Web Workers, or Node's `vm` module—where `value instanceof Error` returns `false`. It's the Error equivalent of `Array.isArray()`."
+- **3-Minute Deep-Dive:**
+  > "Each realm has its own `Error.prototype`, so `vm.runInNewContext('new Error()') instanceof Error` is `false`. Previously, libraries fell back to duck-typing (`val?.message && val?.stack`), which is spoofable and fails on custom error-like plain objects or errors without stacks. `Error.isError()` checks the internal `[[ErrorData]]` slot directly in the engine. It also returns `true` for `DOMException` in modern web platforms where `DOMException` participates, and returns `false` for `Object.create(Error.prototype)` because it lacks the internal slot."
+
+### Script 9: Web Streams Backpressure & Cancellation
+- **60-Second Answer:**
+  > "Web Streams (`ReadableStream`, `TransformStream`, `WritableStream`) let you process arbitrarily large payloads incrementally with built-in backpressure. When the downstream consumer falls behind, `desiredSize` drops to `<= 0`, signaling the upstream `pull()` source to pause until space frees up—preventing OOM crashes on big downloads or uploads."
+- **3-Minute Deep-Dive:**
+  > "The classic contrast is `push` vs `pull` sources. In a push source (like WebSocket `onmessage`), data arrives regardless of consumer speed; you must respect `controller.desiredSize` or bound your queue explicitly. In a pull source (like reading file chunks), the runtime calls `pull(controller)` only when the queueing strategy (`CountQueuingStrategy` or `ByteLengthQueuingStrategy`) wants more data. Always watch out for stream locking: only one reader can be attached at a time, and if you exit a loop early, you must call `reader.cancel()` (to abort upstream) or `reader.releaseLock()` (if handing the stream to another consumer)."
+
+### Script 10: Subtle Event Loop & Promise Rejection Ordering
+- **60-Second Answer:**
+  > "Promise rejection tracking runs per microtask turn. If a Promise rejects and has no `.catch()` handler attached **by the end of the current turn** (after all microtasks drain), the runtime fires `unhandledrejection`. Attaching `.catch()` later in a `setTimeout` still works conceptually, but it fires `rejectionHandled` *after* the process may already have crashed in Node.js."
+- **3-Minute Deep-Dive:**
+  > "In Node.js 15+, an unhandled rejection terminates the process by default (`--unhandled-rejections=throw`). That creates the famous 'early rejection' trap with `Promise.all`: if you start `const p1 = step1(); const p2 = step2();` and `await p1;` before calling `await p2;`, and `p2` rejects while `p1` is still pending, Node sees `p2` rejected with zero handlers attached at the end of that microtask turn and crashes! The fix is to either pass both immediately into `Promise.all([p1, p2])` / `Promise.allSettled([p1, p2])`, or eagerly attach a no-op handler `p2.catch(() => {})` only when you guarantee you'll `await p2` later."
+
+---
+
+## 3. 6 Interviewer Follow-Up Trap Chains
+
+### Trap Chain 1: `Promise.all` Early Rejection Crash
+- **Initial Q:** "What's wrong with starting two async requests sequentially like this and awaiting them one by one?"
+  ```js
+  const usersP = fetchUsers();   // rejects after 10ms
+  const ordersP = fetchOrders(); // resolves after 200ms
+  const orders = await ordersP;
+  const users = await usersP;
+  ```
+- **Trap Follow-Up 1:** "Okay, they run in parallel—so why does Node.js crash with `UnhandledPromiseRejection`?"
+- **Trap Follow-Up 2:** "Wait—won't `try { ... } catch` around all 4 lines catch it?"
+- **Winning Answer:**
+  > "No! `try/catch` only attaches a rejection handler to `usersP` **when execution reaches `await usersP`**. At `t = 10ms`, execution is still suspended at `await ordersP`. `usersP` has zero attached rejection handlers at the end of that microtask turn, so Node fires `unhandledRejection` and exits—even though `await usersP` is right on the next line. Fix: `const [orders, users] = await Promise.all([ordersP, usersP]);`, which synchronously attaches handlers to every promise in the array."
+
+### Trap Chain 2: `async` Function Returning a Rejected Promise vs `return await`
+- **Initial Q:** "Is `return fn()` identical to `return await fn()` inside an `async` function?"
+- **Trap Follow-Up 1:** "What if it's inside a `try { return fn(); } catch (e) { ... }` block?"
+- **Trap Follow-Up 2:** "What about outside `try/catch`—is there ANY difference in modern V8?"
+- **Winning Answer:**
+  > "Inside `try/catch`, `return fn()` skips the `catch` block completely because the function returns the pending Promise before it rejects. `return await fn()` suspends, unwraps the rejection *inside* `try`, and lets `catch` handle it. Outside `try/catch`, there are two differences: `return await` preserves the current function frame in async stack traces (crucial for debugging), and it incurs one extra microtask tick when returning a native Promise—though V8 optimizes Promise resolution heavily. Modern ESLint rules recommend `return await` inside `try/catch` (required for correctness) and often allow it everywhere for stack traces."
+
+### Trap Chain 3: `Object.groupBy` Prototype Trap
+- **Initial Q:** "Refactor this `reduce` grouping function to modern ES2024 JS."
+- **Trap Follow-Up 1:** "Great, you used `Object.groupBy`. Now check if group `'admin'` exists using `grouped.hasOwnProperty('admin')`."
+- **Trap Follow-Up 2:** "Why did that throw `TypeError: grouped.hasOwnProperty is not a function`? And what if a user's role is literally `'__proto__'`?"
+- **Winning Answer:**
+  > "`Object.groupBy` intentionally creates a **null-prototype object** (`Object.create(null)`) specifically so user-controlled keys like `'__proto__'`, `'constructor'`, or `'toString'` cannot trigger prototype pollution or collide with `Object.prototype` methods. Because it has no prototype, `grouped.hasOwnProperty` is `undefined`. Use `Object.hasOwn(grouped, 'admin')` or switch to `Map.groupBy` (with `grouped.has('admin')`)."
+
+### Trap Chain 4: `Array.fromAsync` Concurrency Bug
+- **Initial Q:** "You have 100 user IDs. Does `await Array.fromAsync(ids, id => fetchUser(id))` fetch them in parallel?"
+- **Trap Follow-Up 1:** "If each fetch takes 100ms, roughly how long does `Array.fromAsync` take?"
+- **Trap Follow-Up 2:** "How would you run them with max concurrency of 5?"
+- **Winning Answer:**
+  > "`Array.fromAsync` awaits **sequentially**, so 100 × 100ms ≈ **10 seconds**, NOT 100ms. For unbounded parallelism, use `Promise.all(ids.map(fetchUser))`. For bounded concurrency of 5 (to avoid rate limits/exhausting sockets), use a semaphore / worker pool pattern (e.g., 5 async workers pulling from a shared index cursor or `p-limit(5)`)."
+
+### Trap Chain 5: `finally` Block Overriding Rejections
+- **Initial Q:** "What does `foo()` resolve or reject to?"
+  ```js
+  async function foo() {
+    try {
+      throw new Error("boom");
+    } finally {
+      return "ok";
+    }
+  }
+  ```
+- **Trap Follow-Up 1:** "Okay, it resolves to `'ok'`. What if `finally` throws `new Error('cleanup')` instead?"
+- **Trap Follow-Up 2:** "How does ES2025 `using` solve the lost-error problem compared to `try/finally`?"
+- **Winning Answer:**
+  > "An explicit `return` or `throw` inside `finally` **silently discards** the pending abrupt completion (`Error('boom')`) from `try`. So `return 'ok'` swallows the crash completely, and `throw Error('cleanup')` erases `'boom'` from logs. With `using` / `DisposableStack`, JS chains both errors into a `SuppressedError` (`.error = cleanupError`, `.suppressed = originalError`), preserving the root cause for observability."
+
+### Trap Chain 6: Microtask Starvation & `queueMicrotask` vs `setTimeout(0)` vs `requestAnimationFrame`
+- **Initial Q:** "If a recursive function schedules itself with `queueMicrotask(fn)`, what happens to clicks and rendering?"
+- **Trap Follow-Up 1:** "Wait—doesn't Node.js `process.nextTick` behave identically to `queueMicrotask`?"
+- **Trap Follow-Up 2:** "How do you yield cleanly to the browser's renderer / input queue in 2025–2026?"
+- **Winning Answer:**
+  > "Recursive `queueMicrotask` **starves the entire event loop**: the browser must drain the *entire* microtask queue before rendering or handling input events, so the tab freezes permanently. In Node.js, `process.nextTick` has an even higher-priority queue that drains **before** Promise microtasks. To yield cleanly in browsers, use `await scheduler.yield()` (where supported, with priority inheritance) falling back to `await new Promise(r => setTimeout(r, 0))`—never `queueMicrotask` or `Promise.resolve()`."
+
+---
+
+## 4. Leveling / Bar-Raiser Rubric (Mid vs Senior vs Staff)
+
+| Dimension | Mid-Level (L4) | Senior (L5) | Staff / Principal (L6+) |
+| --- | --- | --- | --- |
+| **ES2024–2025 Features** | Knows syntax for `Object.groupBy`, `Promise.withResolvers`, Set methods. | Picks the right primitive automatically and calls out traps (null prototype, sequential `Array.fromAsync`, single-use `Iterator`). | Evaluates browser/Node compat matrix, polyfill bundle cost, GC implications, and establishes team idioms/lint rules (`no-restricted-syntax`, ESLint). |
+| **Async / Cancellation** | Uses `async/await` and `Promise.all`; knows `AbortController` exists. | Threading `AbortSignal.any` + `timeout` across fetch/listeners/retries; distinguishes `TimeoutError` vs `AbortError`; prevents unhandled rejections. | Designs cancellation hierarchies, backpressure contracts, and idempotent retry budgets across distributed UI ↔ API ↔ Stream boundaries. |
+| **Streams & Memory** | Reads full `await res.json()` / `fs.readFile`. | Uses `ReadableStream` / `TransformStream` with chunk-boundary buffering, lock release, and `cancel()`. | Diagnoses `tee()` memory spikes, tunes `highWaterMark`, bridges Web ↔ Node streams cleanly, and instruments heap/GC pause metrics in prod. |
+| **Runtime & Event Loop** | Explains Call Stack → Microtask → Macrotask order. | Explains Node `libuv` phases (`nextTick` > Promise), cross-realm `Error.isError`, and V8 deopt/IC basics. | Traces real production jank/OOMs with flamegraphs/heap snapshots, schedules heavy work via `scheduler.yield()` / Web Workers, and prevents starvation systematically. |
+| **Error Semantics** | Uses `try/catch` and `instanceof Error`. | Handles `finally` swallowing, `SuppressedError`, `AggregateError`, and `Error` `{ cause }` chaining. | Standardizes cross-realm error serialization, structured telemetry contracts, and graceful degradation policies across services. |
+
+---
+
+## 5. Night-Before-Interview Rapid-Fire Flashcards (20 Crisp Q→A Pairs)
+
+1. **Q:** What prototype does `Object.groupBy()` return? **A:** `null` (`Object.create(null)`). Use `Object.hasOwn(obj, k)`, not `obj.hasOwnProperty(k)`.
+2. **Q:** `Array.fromAsync([p1, p2])` — concurrent or sequential? **A:** **Sequential.** Use `Promise.all` for concurrent execution.
+3. **Q:** Name the 7 ES2025 Set methods. **A:** `union`, `intersection`, `difference`, `symmetricDifference`, `isSubsetOf`, `isSupersetOf`, `isDisjointFrom`.
+4. **Q:** Time complexity of `a.intersection(b)`? **A:** O(min(|a|, |b|)) — it iterates the smaller set.
+5. **Q:** What does `Error.isError(x)` fix over `x instanceof Error`? **A:** Cross-realm checks (iframes, Node `vm`, workers) by reading the internal `[[ErrorData]]` slot.
+6. **Q:** What error `name` does `AbortSignal.timeout(500)` abort with? **A:** `DOMException` with `name === "TimeoutError"` (NOT `"AbortError"`).
+7. **Q:** In `using a = ...; using b = ...;`, which disposes first? **A:** `b`, then `a` (LIFO / reverse declaration order).
+8. **Q:** What error type is thrown when both a block body and `Symbol.dispose` throw? **A:** `SuppressedError` (`.error` = disposal error, `.suppressed` = original body error).
+9. **Q:** Are ES2025 `Iterator` helpers reusable? **A:** No — they are **single-use** and **lazy**.
+10. **Q:** What does `Promise.try(fn)` do that `Promise.resolve().then(fn)` doesn't? **A:** Runs `fn` **synchronously** while still turning sync throws into a rejected Promise.
+11. **Q:** Why can `stream.tee()` cause OOM? **A:** If one branch reads slowly or stalls, the stream buffers unread chunks for it indefinitely.
+12. **Q:** In Node.js, which drains first between event loop phases: `process.nextTick` or Promises? **A:** `process.nextTick` drains **first**, then Promise microtasks.
+13. **Q:** What happens to `return fn()` inside `try { ... } catch` in an `async` function? **A:** `catch` is **skipped** on rejection; you need `return await fn()`.
+14. **Q:** Why does `Promise.withResolvers()` need care with sync throws? **A:** Code outside `new Promise(...)` executor doesn't auto-reject; wrap in `try/catch` and call `reject(err)`.
+15. **Q:** Does `Object.groupBy` work on a `Set` or generator? **A:** Yes — it accepts any **iterable**, not just Arrays.
+16. **Q:** What does `Map.groupBy` use for key equality? **A:** `SameValueZero` (`NaN === NaN`, objects by reference).
+17. **Q:** How do you yield to the browser renderer without getting starved? **A:** `await scheduler.yield()` (or `setTimeout(r, 0)` fallback), never `queueMicrotask`.
+18. **Q:** What happens in Node 15+ if a Promise rejects with no handler attached by end of turn? **A:** Process crashes (`unhandledRejection` throws by default).
+19. **Q:** What is `RegExp.escape()` (ES2025)? **A:** Built-in helper that safely escapes strings for literal matching in RegExp, including character classes and `v` flag sets.
+20. **Q:** What must you call if you break early out of reading a `ReadableStream`? **A:** `reader.cancel()` (to stop upstream) or `reader.releaseLock()` (if reusing the stream).
+
+---
+
+## 6. Output-Prediction Puzzles & Production Patterns (2025–2026)
+
+### 6.1 Six Modern Output-Prediction Puzzles
+
+#### Puzzle 1: Lazy `Iterator` Helpers Interleaving Order
+```js
+const logs = [];
+const result = [1, 2, 3, 4, 5]
+  .values()
+  .map((x) => {
+    logs.push(`map:${x}`);
+    return x * 10;
+  })
+  .filter((x) => {
+    logs.push(`filter:${x}`);
+    return x >= 20;
+  })
+  .take(2)
+  .toArray();
+
+console.log(result);
+console.log(logs);
+```
+**Answer:**
+- `result` → `[20, 30]`
+- `logs` → `["map:1", "filter:10", "map:2", "filter:20", "map:3", "filter:30"]`
+- **Why:** Unlike `[...].map().filter().slice(0, 2)` (which processes all 5 elements in `map`, then all 5 in `filter`), ES2025 `Iterator` helpers are **pull-based and lazy**. Elements `4` and `5` are **never touched** because `.take(2)` stops pulling immediately after `30` passes `filter`.
+
+#### Puzzle 2: `Promise.try` vs `Promise.resolve().then()` Microtask Timing
+```js
+console.log("1");
+Promise.resolve().then(() => console.log("2"));
+Promise.try(() => {
+  console.log("3");
+  return "4";
+}).then((v) => console.log(v));
+console.log("5");
+```
+**Answer:** `1`, `3`, `5`, `2`, `4`
+- **Why:** `Promise.try(fn)` invokes `fn` **synchronously** (logging `"3"` right away) and wraps its return value (or sync throw) into a settled Promise. The `.then()` callbacks still execute in FIFO microtask order (`"2"` before `"4"`).
+
+#### Puzzle 3: `Object.groupBy` With Key Collisions & Prototype Keys
+```js
+const items = [
+  { k: 1, v: "num" },
+  { k: "1", v: "str" },
+  { k: "__proto__", v: "safe" },
+  { k: "toString", v: "method" },
+];
+const grouped = Object.groupBy(items, (i) => i.k);
+console.log(Object.keys(grouped).length);
+console.log(Object.getPrototypeOf(grouped));
+console.log(grouped.hasOwnProperty);
+console.log(Object.hasOwn(grouped, "__proto__"));
+```
+**Answer:**
+- `3` (`1` and `"1"` both coerce via `ToPropertyKey` to `"1"`!)
+- `null`
+- `undefined`
+- `true` (safe own property—does **not** mutate `Object.prototype`!)
+
+#### Puzzle 4: `Set.prototype.intersection` With Non-Set Set-Like Object
+```js
+const calls = [];
+const big = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+const smallLike = {
+  size: 2,
+  has(x) {
+    calls.push(`has:${x}`);
+    return x === 2 || x === 9;
+  },
+  *keys() {
+    calls.push("keys:2"); yield 2;
+    calls.push("keys:9"); yield 9;
+  },
+};
+console.log([...big.intersection(smallLike)]);
+console.log(calls);
+```
+**Answer:** `[2, 9]` and `["keys:2", "keys:9"]`
+- **Why:** `big.size` (10) > `smallLike.size` (2), so the spec iterates the **smaller** collection (`smallLike.keys()`) and probes `big.has(...)` internally—never calling `smallLike.has()`!
+
+#### Puzzle 5: `AbortSignal.any` Reason Propagation
+```js
+const user = new AbortController();
+const timeout = AbortSignal.timeout(10);
+const combined = AbortSignal.any([user.signal, timeout]);
+
+setTimeout(() => user.abort(new Error("user clicked cancel")), 50);
+combined.addEventListener("abort", () => {
+  console.log(combined.reason.name, combined.reason.message);
+});
+```
+**Answer:** `TimeoutError` (with engine message like `"signal timed out"`).
+- **Why:** First signal to abort wins (`timeout` fires at 10ms, before `user` at 50ms). Note that `timeout`'s reason is a `DOMException` with `name === "TimeoutError"`, not `"AbortError"`.
+
+#### Puzzle 6: `Array.fromAsync` Mapping Sync vs Async
+```js
+const p = Promise.reject(new Error("fast fail"));
+const arr = [new Promise((r) => setTimeout(() => r(1), 50)), p];
+const out = await Array.fromAsync(arr).catch((e) => e.message);
+console.log(out);
+```
+**Answer:** In strict environments (Node 15+ / browsers), `p` triggers an **`unhandledRejection`** *before* `Array.fromAsync` finishes waiting 50ms for index `0`! `Array.fromAsync` awaits sequentially, so it doesn't attach a rejection handler to index `1` until index `0` resolves. Use `Promise.all(arr)` instead.
+
+---
+
+### 6.2 Three Copy-Ready Production Patterns
+
+#### Pattern A: Bounded-Concurrency Async Pool With `AbortSignal`
+```js
+async function mapWithConcurrency(items, limit, fn, { signal } = {}) {
+  if (limit < 1) throw new RangeError("limit must be >= 1");
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  // Linked controller lets first worker failure cancel all sibling workers
+  const poolCtrl = new AbortController();
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, poolCtrl.signal])
+    : poolCtrl.signal;
+
+  async function worker() {
+    while (nextIndex < items.length) {
+      combinedSignal.throwIfAborted();
+      const idx = nextIndex++;
+      try {
+        results[idx] = await fn(items[idx], idx, combinedSignal);
+      } catch (err) {
+        poolCtrl.abort(err);
+        throw err;
+      }
+    }
+  }
+
+  const count = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: count }, worker));
+  return results;
+}
+```
+> **Why interviewers love this:** Cleanly handles result ordering (`results[idx]`), zero-item edge case (`Math.min(limit, items.length)`), fail-fast sibling cancellation via `AbortSignal.any`, and `signal.throwIfAborted()`.
+
+#### Pattern B: Chunk-Boundary-Safe NDJSON `TransformStream`
+```js
+function createNDJSONStream() {
+  let remainder = "";
+  return new TransformStream({
+    transform(chunk, controller) {
+      const combined = remainder + chunk;
+      const lines = combined.split("\n");
+      remainder = lines.pop() ?? ""; // Hold partial trailing line
+      for (const line of lines) {
+        if (line.trim()) controller.enqueue(JSON.parse(line));
+      }
+    },
+    flush(controller) {
+      if (remainder.trim()) controller.enqueue(JSON.parse(remainder));
+      remainder = "";
+    },
+  });
+}
+
+// Usage:
+// const stream = res.body.pipeThrough(new TextDecoderStream()).pipeThrough(createNDJSONStream());
+```
+> **Why interviewers love this:** Fixes the #1 real-world streaming bug where a multi-byte UTF-8 character or JSON line splits across TCP packets (`TextDecoderStream` handles UTF-8 boundaries; `remainder` + `flush()` handles newline boundaries).
+
+#### Pattern C: Timeout-Safe RPC Correlation Map (`Promise.withResolvers` + `using`)
+```js
+class RpcClient {
+  #pending = new Map();
+
+  request(id, sendFrame, timeoutMs = 5000) {
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const timer = setTimeout(() => {
+      this.#pending.delete(id);
+      reject(new DOMException(`RPC ${id} timed out`, "TimeoutError"));
+    }, timeoutMs);
+
+    this.#pending.set(id, { resolve, reject, timer });
+
+    try {
+      sendFrame({ id });
+    } catch (err) {
+      clearTimeout(timer);
+      this.#pending.delete(id);
+      reject(err); // Prevent escape of sync throws outside Promise executor!
+    }
+    return promise;
+  }
+
+  handleMessage({ id, payload, error }) {
+    const entry = this.#pending.get(id);
+    if (!entry) return; // Late response after timeout — safely ignored
+    clearTimeout(entry.timer);
+    this.#pending.delete(id);
+    if (error) entry.reject(error);
+    else entry.resolve(payload);
+  }
+}
+```
+> **Why interviewers love this:** Combines `Promise.withResolvers()`, `try/catch` around synchronous send (the #1 `withResolvers` trap), `TimeoutError` parity with `AbortSignal.timeout`, and deterministic map cleanup to prevent memory leaks on late/dropped responses.
+
+---
+
+### 6.3 Quick Compatibility & Runtime Matrix (2025–2026)
+
+| Feature | Node.js | Modern Browsers (Chrome/Edge/Safari/Firefox) | Fallback / Polyfill Advice |
+| --- | --- | --- | --- |
+| `Object.groupBy` / `Map.groupBy` | 21+ | All major (Baseline 2024) | 5-line `for..of` helper with `Object.create(null)` |
+| `Promise.withResolvers` | 22+ | All major (Baseline 2024) | 4-line helper; watch TS types (`@types/node`) |
+| Set methods (`union`, `difference`, etc.) | 22+ | All major (Baseline 2025) | Small helper or `core-js` if targeting older Safari |
+| `Array.fromAsync` | 22+ | All major | `for await (const x of iter) out.push(x)` |
+| `Iterator` helpers | 22+ | Chrome 122+, FF 131+, Safari 18.4+ | Generator helper or `core-js` iterator helpers |
+| `AbortSignal.any` / `timeout` | 20.3+ / 17.3+ | All major (Baseline 2024) | Manual `AbortController` + `setTimeout` + `{ once: true }` |
+| `Error.isError` | 24+ | Safari 18.2+, FF 138+, Chrome 134+ | Guarded fallback checking `val instanceof Error` |
+| `using` / `await using` | Flag / 24+ | Chrome 134+, FF 141+ (rolling) | Transpile via TS 5.2+ / Babel (`@babel/plugin-transform-explicit-resource-management`) |
+| `scheduler.yield()` | N/A (Browser) | Chrome 129+ | `setTimeout(r, 0)` fallback |
