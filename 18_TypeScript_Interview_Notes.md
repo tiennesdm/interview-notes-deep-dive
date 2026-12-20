@@ -1,0 +1,1544 @@
+# TypeScript Interview Bible — Basic to Advanced to Staff
+
+> **Exhaustive Engineering Reference & Interview Preparation Guide**  
+> **Target Roles:** Frontend Engineer · Full-Stack Engineer · Backend Node.js Engineer · Staff / Principal Engineer · Platform / DX Architect  
+> **TypeScript Coverage:** TS 4.x Core through TS 5.x (including 5.0–5.8 idioms: `const` type parameters, `using`, `NoInfer`, `isolatedDeclarations`, `verbatimModuleSyntax`)  
+> **Difficulty Progression:**  
+> 🟢 **Basic** (Fundamentals, syntax, everyday typing) → 🟡 **Intermediate** (Narrowing, generics, variance, strictness) → 🟠 **Advanced** (Type-level programming, conditional/mapped/template types, internals) → 🔴 **Staff / Architect** (Compiler performance, monorepo architecture, API design, migration strategy)
+
+---
+
+## Complete Table of Contents
+
+1. [Part 1: Type System Fundamentals](#part-1-type-system-fundamentals)
+   - 1.1 Structural vs Nominal Typing (Duck Typing with Static Guarantees)
+   - 1.2 Top & Bottom Types (`any`, `unknown`, `never`, `void`, `object`, `{}`)
+   - 1.3 Primitives, Literal Types, Tuples & Readonly Arrays
+   - 1.4 `type` vs `interface` (Merging, Extensibility, Error Ergonomics, Performance)
+   - 1.5 Unions, Intersections & Discriminability
+   - 1.6 `enum` vs `as const` Objects (Runtime Emit, Tree-Shaking, Safety)
+   - 1.7 Strictness Flags & Compiler Hygiene
+2. [Part 2: Narrowing, Functions & Generics](#part-2-narrowing-functions--generics)
+   - 2.1 Control Flow Analysis (CFA) & Type Narrowing
+   - 2.2 Discriminated Unions & Exhaustiveness Checking with `never`
+   - 2.3 Type Predicates (`x is T`) & Assertion Functions (`asserts x is T`)
+   - 2.4 Function Overloads vs Union Parameters
+   - 2.5 Typing `this` Parameters
+   - 2.6 Generics, Constraints (`extends`) & Default Type Parameters
+   - 2.7 Variance (Covariance, Contravariance, Invariance, Bivariance, `in`/`out`)
+3. [Part 3: Advanced Type-Level Programming (Type Gymnastics)](#part-3-advanced-type-level-programming-type-gymnastics)
+   - 3.1 `keyof`, `typeof` & Indexed Access Types (`T[K]`)
+   - 3.2 Conditional Types & Distributive Conditional Types (`[T] extends [U]`)
+   - 3.3 The `infer` Keyword & Extraction Patterns
+   - 3.4 Mapped Types, Modifiers (`+`/`-`) & Key Remapping (`as`)
+   - 3.5 Template Literal Types (Routes, Events, Case Conversions)
+   - 3.6 Recursive Conditional Types & Tail-Recursion Optimization
+   - 3.7 Built-in Utility Types Implemented from Scratch
+   - 3.8 Branded / Opaque Nominal Types
+   - 3.9 The `satisfies` Operator & Higher-Order Type Patterns
+4. [Part 4: Compiler Internals, Architecture & Production](#part-4-compiler-internals-architecture--production)
+   - 4.1 The `tsc` Pipeline: Scanner → Parser → Binder → Checker → Emitter
+   - 4.2 `tsconfig.json` Mastery (`module`, `moduleResolution`, Composite Builds, Hygiene)
+   - 4.3 Ambient Declarations (`.d.ts`) & Module Augmentation
+   - 4.4 Monorepo TypeScript Performance Diagnostics
+   - 4.5 Runtime Validation Synergy (`zod`, `valibot`, `io-ts`)
+   - 4.6 TypeScript 5.x Key Features
+   - 4.7 Incremental Migration Strategy: JavaScript → TypeScript
+5. [Part 5: Mermaid Architecture Diagrams](#part-5-mermaid-architecture-diagrams)
+   - 5.1 `tsc` Compiler Pipeline
+   - 5.2 Type Hierarchy Lattice (`unknown` → Types → `never`)
+   - 5.3 Variance Direction Diagram
+6. [Part 6: 35+ Deep Interview Questions & Answers](#part-6-35-deep-interview-questions--answers)
+   - Basic (Q1–Q10)
+   - Intermediate (Q11–Q20)
+   - Advanced (Q21–Q28)
+   - Staff / Architect (Q29–Q36)
+7. [Part 7: 15 Type-Level Coding Challenges](#part-7-15-type-level-coding-challenges)
+8. [Part 8: Common Pitfalls, Anti-Patterns & 2-Minute Cheat Sheet](#part-8-common-pitfalls-anti-patterns--2-minute-cheat-sheet)
+
+---
+
+## Part 1: Type System Fundamentals
+
+### 1.1 Structural vs Nominal Typing
+
+TypeScript uses a **structural type system** (often called static duck typing). Two types are compatible if their **shapes** (properties, method signatures, and types) are compatible — **not** because they share the same declaration name or explicit `implements` clause.
+
+By contrast, Java, C#, Rust, and Go (for defined named types) are **nominal** (or mostly nominal): two classes `UserId` and `OrderId` with identical fields are incompatible unless they share an inheritance relationship.
+
+```ts
+interface Point2D {
+  x: number;
+  y: number;
+}
+
+class Vector2D {
+  constructor(public x: number, public y: number) {}
+}
+
+function magnitude(p: Point2D): number {
+  return Math.hypot(p.x, p.y);
+}
+
+// Allowed in TS: structural match, even though Vector2D never wrote `implements Point2D`
+magnitude(new Vector2D(3, 4));
+magnitude({ x: 3, y: 4 });
+```
+
+#### Excess Property Checking (Freshness)
+
+A classic interview trap: if TypeScript is purely structural, why does this fail?
+
+```ts
+const p1: Point2D = { x: 1, y: 2, z: 3 }; // ❌ Error: Object literal may only specify known properties
+
+const extra = { x: 1, y: 2, z: 3 };
+const p2: Point2D = extra; // ✅ Allowed! Assignable because `extra` is NOT a fresh object literal
+```
+
+**Explanation:** TypeScript applies **excess property checking** exclusively to *fresh object literals* directly assigned to a target type (variable initializer, return value, function argument). This catches typos like `{ colour: "red" }` when `{ color: string }` is expected, while keeping subtyping structural for variables.
+
+#### Open vs Closed Types & Private Fields
+
+One place TypeScript behaves **nominally** is classes with `private` or `protected` members (or ECMAScript `#private` fields). Two separate classes with identical `private id: number` are **not** mutually assignable because their private brands originate from different declarations.
+
+---
+
+### 1.2 Top & Bottom Types (`any`, `unknown`, `never`, `void`, `object`, `{}`)
+
+Understanding the type lattice is foundational for answering both basic and advanced interview questions.
+
+| Type | Kind | Assignable *from* anything? | Assignable *to* anything? | Typical Use Case |
+|---|---|---|---|---|
+| `any` | Escape hatch (unsound top & bottom) | Yes | Yes | Gradual JS migration (avoid in app code) |
+| `unknown` | **True Top Type** (safe) | Yes | Only `unknown` & `any` | Untrusted input (JSON, `catch (err)`, IPC) |
+| `never` | **True Bottom Type** (empty set) | No (only `never`) | Yes | Exhaustiveness checks, throwing functions, filtering unions |
+| `void` | Absence of useful return value | `undefined` (and `void` fn return) | Only `void`, `unknown`, `any` | Functions whose return value is ignored |
+| `object` | Non-primitive values | Any non-primitive | `object`, `unknown`, `any` | Constraining `WeakMap` keys, generic object helpers |
+| `{}` | Any non-nullish value | Everything **except** `null` & `undefined` | `{}`, `unknown`, `any` | Rarely used directly; often a bug when meant as "empty object" |
+
+```ts
+// `unknown` forces narrowing before usage:
+function parseInput(raw: unknown): string {
+  if (typeof raw === "string") return raw.trim();
+  throw new Error("Expected string");
+}
+
+// `void` special contextual rule for callbacks:
+type SideEffect = () => void;
+const logger: SideEffect = () => 42; // ✅ Legal! Caller ignores the return value.
+const x = logger(); // type of x is `void`, not `number`
+
+// `{}` vs `Record<string, never>` vs `object`:
+const a: {} = 123;          // ✅ primitives match `{}`!
+const b: object = 123;      // ❌ number is primitive
+const c: Record<string, never> = { foo: 1 }; // ❌ truly empty object
+```
+
+> **Interview Tip:** Why does `type T = {} & null` collapse to `never`? Because `{}` represents the set of all non-nullish values (`string | number | boolean | symbol | bigint | object`), and its intersection with `null` is the empty set (`never`).
+
+---
+
+### 1.3 Primitives, Literal Types, Tuples & Readonly Arrays
+
+#### Primitives vs Boxed Wrappers
+Always use lowercase `string`, `number`, `boolean`, `symbol`, `bigint`. Uppercase `String`, `Number`, `Boolean`, `Object` are JS wrapper object interfaces and allow weird assignments (`const s: String = new String("hi")`).
+
+#### Literal Types & Widening
+```ts
+let a = "hello";   // widened to `string` (mutable binding)
+const b = "hello"; // narrowed to literal `"hello"` (immutable binding)
+
+const cfg = { env: "prod" };           // { env: string } (object props widen!)
+const cfgConst = { env: "prod" } as const; // { readonly env: "prod" }
+```
+
+`as const` performs **deep readonly literal assertion**:
+- Primitives stay literal types.
+- Object properties become `readonly` and literal.
+- Array literals become `readonly` tuples.
+
+#### Tuples & Labeled / Variadic Tuples
+```ts
+type Pair = [first: string, second: number];
+type OptionalEnd = [id: number, label?: string];
+type Variadic = [head: string, ...middle: number[], tail: boolean];
+
+// Readonly tuple prevents .push(), .pop(), and index mutation:
+const coords: readonly [number, number] = [37.77, -122.41];
+// coords.push(0); // ❌ Property 'push' does not exist
+```
+
+Notice `readonly T[]` is the **supertype** of `T[]`: you can pass a mutable `number[]` to a function expecting `readonly number[]`, but not vice versa.
+
+---
+
+### 1.4 `type` vs `interface`
+
+| Capability | `interface` | `type` (Type Alias) |
+|---|---|---|
+| Describe object shape | Yes | Yes |
+| Primitives, unions, tuples, mapped/conditional types | No | **Yes** |
+| Declaration merging (same scope) | **Yes** | No (duplicate identifier error) |
+| Extension syntax | `extends` | `&` (intersection) |
+| Recursive self-reference | Yes | Yes |
+| Error message readability | Often shows interface name | Sometimes expands inline |
+| Checker performance (large graphs) | **Faster** (cached by identity, conflict checks on `extends`) | Slightly slower on huge `&` chains (flattens eagerly on checks) |
+
+#### Critical Semantic Difference: Conflicting Properties
+```ts
+interface Base {
+  id: string;
+}
+// ❌ Immediate compile error on declaration:
+// interface Bad extends Base { id: number; }
+
+type BadIntersection = Base & { id: number };
+// ✅ Allowed! `id` silently becomes `string & number` => `never`.
+// Errors only appear later when someone tries to construct the value.
+```
+
+#### Declaration Merging Use Case
+Used heavily for library augmentation (e.g., adding `user` to Express `Request`, or custom theme tokens to `styled-components`/`@mui`):
+```ts
+declare global {
+  interface Window {
+    __APP_VERSION__: string;
+  }
+}
+```
+
+**Rule of Thumb (Staff-level API design):**
+- Use `interface` for public object contracts, class shapes, and extensible plugin APIs.
+- Use `type` for unions, intersections, tuples, utility types, and function signatures.
+
+---
+
+### 1.5 Unions, Intersections & Discriminability
+
+Think in **set theory**:
+- **Union (`A | B`)** = elements in A **or** B. You can only safely access properties common to *both* without narrowing.
+- **Intersection (`A & B`)** = elements in A **and** B. Has properties from *both*.
+
+For object types, `A & B` has *more* required properties (so it is a **smaller** set of valid runtime values — a subtype of both `A` and `B`).
+
+```ts
+type A = { a: string; shared: string | number };
+type B = { b: number; shared: number | boolean };
+type AB = A & B;
+// { a: string; b: number; shared: number }
+```
+
+---
+
+### 1.6 `enum` vs `as const` Objects
+
+TypeScript `enum` is one of the very few features that **emits runtime JavaScript code** (violating the "type erasure" mental model).
+
+```ts
+// Traditional enum emits an IIFE with reverse mappings (for numeric enums)
+enum Status {
+  Pending = 0,
+  Done = 1,
+}
+// Problem 1: In TS < 5.0, ANY number was assignable to numeric enum Status!
+// Problem 2: Numeric enums have reverse mappings (Status[0] === "Pending"), hurting tree-shaking.
+// Problem 3: String enums are NOMINAL — "done" is not assignable to StringStatus.Done.
+
+// Preferred modern alternative: `as const` object + derived union type
+const STATUS = {
+  Pending: "pending",
+  Done: "done",
+} as const;
+
+type Status = (typeof STATUS)[keyof typeof STATUS]; // "pending" | "done"
+```
+
+| Aspect | `enum` | `const enum` | `as const` Object |
+|---|---|---|---|
+| Runtime JS emit | Yes (IIFE) | Inlined away | Plain object (tree-shakeable) |
+| Works with `isolatedModules` / SWC / esbuild | Yes | **No / fragile** | **Yes** |
+| Works with `erasableSyntaxOnly` (TS 5.8+) | **No** | **No** | **Yes** |
+| Nominal safety | Yes (string enums) | Yes | Structural (literal union) |
+| Zero-cost autocomplete + runtime iteration | Awkward (`Object.values` includes reverse keys for numeric) | Cannot iterate | Clean `Object.values(STATUS)` |
+
+---
+
+### 1.7 Strictness Flags & Compiler Hygiene
+
+Always enable `"strict": true` in production projects. It is an umbrella flag covering:
+1. `strictNullChecks`: `null` and `undefined` are distinct types (prevents the billion-dollar mistake).
+2. `noImplicitAny`: Forbids silent fallback to `any` when inference fails.
+3. `strictFunctionTypes`: Enforces contravariant parameter checks for function types (not methods).
+4. `strictBindCallApply`: Strictly type-checks `.bind`, `.call`, and `.apply`.
+5. `strictPropertyInitialization`: Class properties must be initialized in declaration or constructor.
+6. `noImplicitThis`: Flags `this` with implicit `any`.
+7. `alwaysStrict`: Parses in strict mode and emits `"use strict"`.
+8. `useUnknownInCatchVariables`: Types `catch (err)` as `unknown` instead of `any`.
+
+#### High-Signal Extra Flags (NOT included in `"strict": true`!)
+- **`noUncheckedIndexedAccess`**: Indexing `arr[0]` or `record[key]` yields `T | undefined` instead of `T`. Single best bug-preventer for real-world apps.
+- **`exactOptionalPropertyTypes`**: Distinguishes `{ a?: string }` (property may be *omitted*) from `{ a?: string | undefined }` (property may be explicitly set to `undefined`). Prevents subtle bugs with `Object.keys`, `in`, and spread `{ ...defaults, ...overrides }`.
+- **`noImplicitOverride`**: Requires the `override` keyword when subclassing methods.
+- **`noPropertyAccessFromIndexSignature`**: Requires `obj["foo"]` instead of `obj.foo` when accessed via an index signature.
+
+---
+
+## Part 2: Narrowing, Functions & Generics
+
+### 2.1 Control Flow Analysis (CFA) & Type Narrowing
+
+TypeScript's Control Flow Analysis tracks reachability and type refinements across branches (`if`, `else`, `switch`, ternary, `return`, `throw`, loops, short-circuit `&&`/`||`, and assignments).
+
+Built-in narrowing constructs:
+1. **`typeof` guard**: `typeof x === "string" | "number" | "bigint" | "boolean" | "symbol" | "undefined" | "object" | "function"`.
+   - Classic JS quirk: `typeof null === "object"`. Check `x !== null && typeof x === "object"`.
+2. **Truthiness narrowing**: `if (x)` strips `null | undefined | 0 | "" | false | NaN | 0n`.
+   - Watch out: `if (count)` unintentionally excludes `0`! Prefer `count !== undefined`.
+3. **Equality narrowing**: `x === y`, `x == null` (conveniently checks *both* `null` and `undefined`).
+4. **`in` operator narrowing**: `"swim" in animal` narrows unions to members having property `swim`.
+5. **`instanceof` narrowing**: checks prototype chain (`err instanceof ApiError`). Note: fails across realms/iframes or with plain deserialized JSON.
+
+---
+
+### 2.2 Discriminated Unions & Exhaustiveness Checking with `never`
+
+A **discriminated union** pairs object union members with a shared **literal discriminant property** (e.g. `kind`, `type`, `status`, `ok`).
+
+```ts
+type AsyncState<T, E = Error> =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "success"; data: T }
+  | { status: "error"; error: E };
+
+function assertNever(x: never, message?: string): never {
+  throw new Error(message ?? `Unhandled variant: ${JSON.stringify(x)}`);
+}
+
+function renderState<T>(state: AsyncState<T>): string {
+  switch (state.status) {
+    case "idle":
+      return "Ready";
+    case "loading":
+      return "Loading...";
+    case "success":
+      return `Loaded: ${String(state.data)}`;
+    case "error":
+      return `Failed: ${state.error.message}`;
+    default:
+      // If a new union variant is added later, TS flags this line at compile time!
+      return assertNever(state);
+  }
+}
+```
+
+> **Why `AsyncState<T>` beats boolean bags (`{ loading: boolean; data?: T; error?: E }`)**: Impossible states like `{ loading: true, error: new Error(), data: item }` become **unrepresentable** at the type level.
+
+---
+
+### 2.3 Type Predicates (`x is T`) & Assertion Functions (`asserts x is T`)
+
+#### User-Defined Type Guard (Type Predicate)
+```ts
+interface Cat {
+  meow(): void;
+}
+
+function isCat(x: unknown): x is Cat {
+  return (
+    typeof x === "object" &&
+    x !== null &&
+    "meow" in x &&
+    typeof (x as Cat).meow === "function"
+  );
+}
+
+// Automatically narrows `.filter()` arrays (inferred automatically in TS 5.5+ for simple guards!)
+const cats = animals.filter(isCat); // Cat[]
+```
+
+> **Danger:** TypeScript does **not** verify that your predicate body actually proves `x is Cat`. A lying predicate (`return true`) introduces silent unsoundness.
+
+#### Assertion Functions
+```ts
+function assertNonNull<T>(
+  value: T,
+  message = "Expected non-null value"
+): asserts value is NonNullable<T> {
+  if (value === null || value === undefined) {
+    throw new Error(message);
+  }
+}
+
+// Important caveat: assertion functions MUST have an explicit type annotation
+// (cannot be an arrow function assigned to an unannotated `const`!).
+function handleUser(user: User | null) {
+  assertNonNull(user);
+  console.log(user.name); // narrowed to `User` for the remainder of the scope
+}
+```
+
+---
+
+### 2.4 Function Overloads vs Union Parameters
+
+Use **union parameters** whenever possible — they are simpler, compose better, and accept union-typed callers directly.
+
+```ts
+// ❌ Unnecessary overload:
+function len(s: string): number;
+function len(arr: unknown[]): number;
+function len(x: string | unknown[]): number {
+  return x.length;
+}
+declare const input: string | unknown[];
+len(input); // ❌ Error! Overloads don't automatically accept union of signatures!
+
+// ✅ Better: single union parameter
+function lenBetter(x: string | unknown[]): number {
+  return x.length;
+}
+lenBetter(input); // ✅ Works cleanly
+```
+
+Use **function overloads** (or conditional return types) when the **return type depends on the input type**:
+```ts
+function parse(input: string): number;
+function parse(input: string, radix: 16): bigint;
+function parse(input: string, radix?: number): number | bigint {
+  return radix === 16 ? BigInt(`0x${input}`) : Number(input);
+}
+```
+
+Remember: the **implementation signature** is NOT visible to external callers; only the overload signatures are part of the public contract.
+
+---
+
+### 2.5 Typing `this` Parameters
+
+In TypeScript, a fake first parameter named `this` specifies the expected `this` context of a function. It is completely erased during emit.
+
+```ts
+interface Counter {
+  count: number;
+  inc(this: Counter, by?: number): void;
+}
+
+const counter: Counter = {
+  count: 0,
+  inc(by = 1) {
+    this.count += by;
+  },
+};
+
+const fn = counter.inc;
+// fn(); // ❌ Error: The 'this' context of type 'void' is not assignable to 'Counter'
+
+// Standalone callback typing:
+function onClick(this: HTMLElement, ev: MouseEvent) {
+  console.log(this.tagName, ev.clientX);
+}
+```
+
+---
+
+### 2.6 Generics, Constraints (`extends`) & Default Type Parameters
+
+Generics preserve **relationships** between input and output types without losing type information to `any`.
+
+```ts
+// Constraint with `extends` and `keyof`:
+function pickProp<T, K extends keyof T>(obj: T, key: K): T[K] {
+  return obj[key];
+}
+
+// Default type parameter:
+interface ApiResponse<TData = unknown, TMeta = Record<string, unknown>> {
+  data: TData;
+  meta: TMeta;
+}
+const raw: ApiResponse = { data: "ok", meta: {} };
+
+// Golden rule of generics:
+// If a type parameter appears ONLY ONCE in the function signature,
+// you probably don't need a generic!
+function bad<T extends string>(s: T): number { return s.length; } // unnecessary
+function good(s: string): number { return s.length; }            // clean
+```
+
+---
+
+### 2.7 Variance (Covariance, Contravariance, Invariance, Bivariance)
+
+Variance answers: **If `Dog` is a subtype of `Animal` (`Dog <: Animal`), how does `F<Dog>` relate to `F<Animal>`?**
+
+| Variance | Relation | Typical Position | Example |
+|---|---|---|---|
+| **Covariant** (`out`) | `F<Dog> <: F<Animal>` | **Output / Producer** (return types, `readonly` properties) | `() => Dog` assignable to `() => Animal` |
+| **Contravariant** (`in`) | `F<Animal> <: F<Dog>` | **Input / Consumer** (function parameters) | `(a: Animal) => void` assignable to `(d: Dog) => void` |
+| **Invariant** (`in out`) | Neither direction | **Both read & write** (mutable containers, getter+setter) | `(x: T) => T` |
+| **Bivariant** | Both directions (unsound!) | Legacy TS method syntax | `{ feed(a: Animal): void }` vs `{ feed(d: Dog): void }` |
+
+#### Why Function Parameters Are Contravariant
+```ts
+class Animal { name = ""; }
+class Dog extends Animal { bark() {} }
+
+type HandleDog = (d: Dog) => void;
+const handleAnimal: (a: Animal) => void = (a) => console.log(a.name);
+const handleDog: HandleDog = handleAnimal; // ✅ Safe! Any Animal handler can handle a Dog.
+
+const barkOnly: HandleDog = (d) => d.bark();
+// With `strictFunctionTypes: true`:
+// const bad: (a: Animal) => void = barkOnly; // ❌ Error! Passing a Cat would crash `.bark()`
+```
+
+#### Method Bivariance Quirk (Huge Interview Question!)
+Even with `strictFunctionTypes: true`, **method shorthand syntax** in interfaces/classes remains **bivariant** (intentionally, so `Array<Dog>` stays assignable to `Array<Animal>` for `.push()`).
+```ts
+interface Bivariant {
+  handle(x: Animal): void; // method syntax → bivariant
+}
+interface Strict {
+  handle: (x: Animal) => void; // property function syntax → contravariant
+}
+```
+
+#### Explicit Variance Annotations (`in` / `out`, TS 4.7+)
+```ts
+interface Producer<out T> {
+  get(): T;
+}
+
+interface Consumer<in T> {
+  accept(value: T): void;
+}
+
+interface Store<in out T> {
+  get(): T;
+  set(value: T): void;
+}
+```
+Explicit `in`/`out` annotations both **document intent** and **dramatically speed up type-checking** in deeply nested generic libraries because the compiler avoids structurally instantiating members just to infer variance.
+
+---
+
+## Part 3: Advanced Type-Level Programming (Type Gymnastics)
+
+TypeScript's type system is **Turing-complete** (proven via Minsky machine encoding). At Staff/Senior interviews, you are expected to wield conditional types, `infer`, mapped types, and template literals cleanly — and know *when NOT* to over-engineer them.
+
+### 3.1 `keyof`, `typeof` & Indexed Access Types (`T[K]`)
+
+```ts
+const config = {
+  host: "localhost",
+  port: 5432,
+  ssl: true,
+} as const;
+
+type Config = typeof config;           // { readonly host: "localhost"; readonly port: 5432; readonly ssl: true }
+type ConfigKey = keyof Config;         // "host" | "port" | "ssl"
+type ConfigValue = Config[ConfigKey];  // "localhost" | 5432 | true
+
+// Indexing an array type with `number` extracts element union:
+const roles = ["admin", "editor", "viewer"] as const;
+type Role = (typeof roles)[number];    // "admin" | "editor" | "viewer"
+
+// Extracting keys from a union of objects (INTERSECTION of keys!):
+type Event =
+  | { type: "click"; x: number; y: number }
+  | { type: "keydown"; key: string };
+
+type CommonKeys = keyof Event; // "type" only!
+```
+
+> **Note:** `keyof (A | B)` equals `(keyof A) & (keyof B)`. Conversely, `keyof (A & B)` equals `(keyof A) | (keyof B)`.
+
+---
+
+### 3.2 Conditional Types & Distributive Conditional Types
+
+Syntax: `T extends U ? TrueBranch : FalseBranch`.
+
+#### The Distributive Rule (Critical!)
+When the checked type `T` is a **naked type parameter** (not wrapped in a tuple/array/object), the conditional type **distributes over unions**:
+
+```ts
+type ToArray<T> = T extends unknown ? T[] : never;
+type R1 = ToArray<string | number>; // string[] | number[] (distributed!)
+
+// Wrapping in a single-element tuple `[T]` DISABLES distribution:
+type ToArrayNonDist<T> = [T] extends [unknown] ? T[] : never;
+type R2 = ToArrayNonDist<string | number>; // (string | number)[]
+```
+
+#### Classic Gotcha: `never` Is the Empty Union!
+```ts
+type IsNeverBad<T> = T extends never ? true : false;
+type Check1 = IsNeverBad<never>; // evaluates to `never`, NOT `true`!
+
+// Fix: wrap in tuples to prevent distribution over the empty union:
+type IsNever<T> = [T] extends [never] ? true : false;
+type Check2 = IsNever<never>; // true ✅
+type Check3 = IsNever<string>; // false ✅
+```
+
+Because `never` is the union of zero members, distributing a conditional type over `never` runs the body zero times and produces `never`.
+
+---
+
+### 3.3 The `infer` Keyword & Extraction Patterns
+
+`infer R` introduces a type variable inside the `extends` clause of a conditional type so TypeScript can pattern-match and extract a nested type.
+
+```ts
+// 1. Return type extraction
+type MyReturnType<T> = T extends (...args: any[]) => infer R ? R : never;
+
+// 2. Parameters extraction
+type MyParameters<T> = T extends (...args: infer P) => any ? P : never;
+
+// 3. First / Rest of a tuple
+type Head<T extends readonly unknown[]> = T extends readonly [infer H, ...unknown[]] ? H : never;
+type Tail<T extends readonly unknown[]> = T extends readonly [unknown, ...infer R] ? R : never;
+type Last<T extends readonly unknown[]> = T extends readonly [...unknown[], infer L] ? L : never;
+
+// 4. Promise unwrapping (recursive, handles nested Promises)
+type UnwrapPromise<T> = T extends PromiseLike<infer V> ? UnwrapPromise<V> : T;
+
+// 5. String prefix/suffix extraction
+type StripPrefix<S extends string, P extends string> = S extends `${P}${infer Rest}` ? Rest : S;
+type EventName = StripPrefix<"onClick", "on">; // "Click"
+
+// 6. Infer with constraint (TS 4.7+)
+type FirstIfString<T extends unknown[]> =
+  T extends [infer S extends string, ...unknown[]] ? S : never;
+
+// 7. Contravariant vs Covariant `infer` positions:
+// Multiple `infer` candidates in COVARIANT positions produce a UNION:
+type UnionFromProps<T> = T extends { a: infer U; b: infer U } ? U : never;
+type U1 = UnionFromProps<{ a: string; b: number }>; // string | number
+
+// Multiple `infer` candidates in CONTRAVARIANT positions produce an INTERSECTION:
+type IntersectFromArgs<T> = T extends {
+  a: (x: infer U) => void;
+  b: (x: infer U) => void;
+} ? U : never;
+type I1 = IntersectFromArgs<{ a: (x: { x: 1 }) => void; b: (x: { y: 2 }) => void }>;
+// { x: 1 } & { y: 2 }
+```
+
+That covariant-union vs contravariant-intersection property of `infer` is the exact trick behind `UnionToIntersection<U>`!
+
+---
+
+### 3.4 Mapped Types, Modifiers (`+`/`-`) & Key Remapping (`as`)
+
+```ts
+// Basic homomorphic mapped type (preserves optional/readonly modifiers automatically)
+type Identity<T> = {
+  [K in keyof T]: T[K];
+};
+
+// Adding (+) and removing (-) modifiers:
+type Mutable<T> = {
+  -readonly [K in keyof T]: T[K];
+};
+type Concrete<T> = {
+  [K in keyof T]-?: T[K];
+};
+
+// Key remapping with `as` (TS 4.1+):
+type Getters<T> = {
+  [K in keyof T as `get${Capitalize<string & K>}`]: () => T[K];
+};
+
+interface Person {
+  name: string;
+  age: number;
+}
+type PersonGetters = Getters<Person>;
+// { getName: () => string; getAge: () => number }
+
+// Filtering keys by remapping unwanted keys to `never`:
+type PickByValue<T, V> = {
+  [K in keyof T as T[K] extends V ? K : never]: T[K];
+};
+
+type StringProps = PickByValue<{ id: number; name: string; title: string }, string>;
+// { name: string; title: string }
+
+// Mapping over a discriminated union using `as`:
+type EventMap<U extends { type: string }> = {
+  [E in U as E["type"]]: (event: E) => void;
+};
+```
+
+> **Homomorphic vs Non-Homomorphic:** A mapped type written `{ [K in keyof T]: ... }` is *homomorphic* — it automatically preserves `readonly` and `?` modifiers from `T`, and maps cleanly over tuples/arrays. Writing `{ [K in MyKeys]: ... }` (where `MyKeys` is a separate type parameter) loses that preservation.
+
+---
+
+### 3.5 Template Literal Types (Routes, Events, Case Conversions)
+
+Template literal types combine string literal unions with intrinsic helpers: `Uppercase<S>`, `Lowercase<S>`, `Capitalize<S>`, `Uncapitalize<S>`.
+
+```ts
+// 1. Cartesian product of string literals
+type Vertical = "top" | "bottom";
+type Horizontal = "left" | "right";
+type Corner = `${Vertical}-${Horizontal}`;
+// "top-left" | "top-right" | "bottom-left" | "bottom-right"
+
+// 2. Typed event emitter keys
+type PropEvents<T> = `${string & keyof T}Changed`;
+
+// 3. Parsing dynamic route params
+type ExtractParams<Path extends string> =
+  Path extends `${string}:${infer Param}/${infer Rest}`
+    ? Param | ExtractParams<`/${Rest}`>
+    : Path extends `${string}:${infer Param}`
+      ? Param
+      : never;
+
+type Params = ExtractParams<"/orgs/:orgId/repos/:repoId/issues/:issueId">;
+// "orgId" | "repoId" | "issueId"
+
+// 4. snake_case → camelCase
+type SnakeToCamel<S extends string> =
+  S extends `${infer Head}_${infer Tail}`
+    ? `${Lowercase<Head>}${Capitalize<SnakeToCamel<Tail>>}`
+    : Lowercase<S>;
+
+type Key = SnakeToCamel<"user_profile_image_url">; // "userProfileImageUrl"
+
+// 5. camelCase → snake_case
+type CamelToSnake<S extends string> =
+  S extends `${infer Head}${infer Tail}`
+    ? Tail extends Uncapitalize<Tail>
+      ? `${Lowercase<Head>}${CamelToSnake<Tail>}`
+      : `${Lowercase<Head>}_${CamelToSnake<Tail>}`
+    : S;
+
+type Snake = CamelToSnake<"userProfileImageUrl">; // "user_profile_image_url"
+```
+
+---
+
+### 3.6 Recursive Conditional Types & Tail-Recursion Optimization
+
+TypeScript normally caps conditional type instantiation depth around **~50** nested calls before throwing `Type instantiation is excessively deep and possibly infinite` (TS2589).
+
+In **TS 4.5+**, **tail-recursive conditional types** optimize self-recursion in tail position up to **~1,000** iterations!
+
+```ts
+// ❌ Non-tail-recursive (builds work on the stack; hits TS2589 at ~50 chars):
+type TrimLeftBad<S extends string> =
+  S extends ` ${infer R}` ? TrimLeftBad<R> : S;
+
+type ReverseBad<T extends unknown[]> =
+  T extends [infer H, ...infer R] ? [...ReverseBad<R>, H] : []; // NOT tail-recursive!
+
+// ✅ Tail-recursive accumulator pattern (scales to ~1,000 elements):
+type Reverse<T extends unknown[], Acc extends unknown[] = []> =
+  T extends [infer H, ...infer R] ? Reverse<R, [H, ...Acc]> : Acc;
+
+// ✅ Tail-recursive string replacement:
+type ReplaceAll<
+  S extends string,
+  From extends string,
+  To extends string,
+  Acc extends string = ""
+> = From extends ""
+  ? S
+  : S extends `${infer Before}${From}${infer After}`
+    ? ReplaceAll<After, From, To, `${Acc}${Before}${To}`>
+    : `${Acc}${S}`;
+```
+
+---
+
+### 3.7 Built-in Utility Types Implemented from Scratch
+
+Every Senior/Staff TypeScript interview expects you to be able to write these cold:
+
+```ts
+// 1. Partial<T>
+type MyPartial<T> = { [K in keyof T]?: T[K] };
+
+// 2. Required<T>
+type MyRequired<T> = { [K in keyof T]-?: T[K] };
+
+// 3. Readonly<T>
+type MyReadonly<T> = { readonly [K in keyof T]: T[K] };
+
+// 4. Record<K, V>
+type MyRecord<K extends keyof any, V> = { [P in K]: V };
+
+// 5. Pick<T, K>
+type MyPick<T, K extends keyof T> = { [P in K]: T[P] };
+
+// 6. Exclude<T, U> (distributive!)
+type MyExclude<T, U> = T extends U ? never : T;
+
+// 7. Extract<T, U> (distributive!)
+type MyExtract<T, U> = T extends U ? T : never;
+
+// 8. Omit<T, K>
+type MyOmit<T, K extends keyof any> = MyPick<T, MyExclude<keyof T, K>>;
+
+// 9. NonNullable<T>
+type MyNonNullable<T> = T & {}; // modern TS 4.8+ definition (previously T extends null | undefined ? never : T)
+
+// 10. ReturnType<T>
+type MyReturnType<T extends (...args: any) => any> =
+  T extends (...args: any) => infer R ? R : any;
+
+// 11. Parameters<T>
+type MyParameters<T extends (...args: any) => any> =
+  T extends (...args: infer P) => any ? P : never;
+
+// 12. ConstructorParameters<T> & InstanceType<T>
+type MyConstructorParameters<T extends abstract new (...args: any) => any> =
+  T extends abstract new (...args: infer P) => any ? P : never;
+
+type MyInstanceType<T extends abstract new (...args: any) => any> =
+  T extends abstract new (...args: any) => infer R ? R : any;
+
+// 13. Awaited<T> (handles arbitrary nesting + thenables)
+type MyAwaited<T> =
+  T extends null | undefined
+    ? T
+    : T extends object & { then(onfulfilled: infer F, ...args: infer _): any }
+      ? F extends (value: infer V, ...args: infer _) => any
+        ? MyAwaited<V>
+        : never
+      : T;
+```
+
+---
+
+### 3.8 Branded / Opaque Nominal Types
+
+Because TypeScript is structural, `type UserId = string` and `type OrderId = string` are identical. Passing an `OrderId` to `getUser(id: UserId)` silently compiles and causes production bugs.
+
+**Solution: Branded (Opaque) Types** using a `unique symbol`:
+
+```ts
+declare const __brand: unique symbol;
+
+type Brand<T, B extends string> = T & { readonly [__brand]: B };
+
+type UserId = Brand<string, "UserId">;
+type OrderId = Brand<string, "OrderId">;
+type Cents = Brand<number, "Cents">;
+
+// Smart constructors (validate once at the system boundary!)
+function asUserId(raw: string): UserId {
+  if (!raw.startsWith("usr_")) throw new Error(`Invalid UserId: ${raw}`);
+  return raw as UserId;
+}
+
+function getUser(id: UserId) {
+  return { id };
+}
+
+const uid = asUserId("usr_123");
+const oid = "ord_456" as OrderId;
+
+getUser(uid); // ✅
+// getUser(oid); // ❌ Error: Type '"OrderId"' is not assignable to type '"UserId"'
+// getUser("usr_123"); // ❌ Error: plain string is not assignable to UserId
+```
+
+Zero runtime overhead (the `unique symbol` property never exists at runtime).
+
+---
+
+### 3.9 The `satisfies` Operator & Higher-Order Type Patterns
+
+Introduced in **TS 4.9**, `satisfies` validates that an expression conforms to a type **without widening or discarding its inferred literal/narrower shape**.
+
+```ts
+type RGB = [number, number, number];
+type ColorValue = RGB | string;
+
+// ❌ Annotation loses exact member types:
+const palette1: Record<string, ColorValue> = {
+  red: [255, 0, 0],
+  green: "#00ff00",
+};
+// palette1.red.map(...) // ❌ Error: Property 'map' does not exist on 'string | RGB'
+
+// ❌ `as const` alone doesn't catch typos in values:
+const palette2 = {
+  red: [255, 0, 0],
+  green: "#00ff00",
+  bad: 123, // no error!
+} as const;
+
+// ✅ `satisfies` validates contract AND preserves exact inferred types:
+const palette3 = {
+  red: [255, 0, 0],
+  green: "#00ff00",
+} satisfies Record<string, ColorValue>;
+
+palette3.red.map((v) => v / 255); // ✅ TS knows `red` is `RGB`!
+palette3.green.toUpperCase();     // ✅ TS knows `green` is `string`!
+```
+
+#### Higher-Order Pattern: `Prettify<T>` (Developer Ergonomics)
+Collapses ugly intersection displays (`A & B & Omit<C, "x">`) in IDE hover tooltips into a single flat object type:
+```ts
+type Prettify<T> = {
+  [K in keyof T]: T[K];
+} & {};
+```
+
+#### Higher-Order Pattern: Builder Pattern with Accumulating State
+```ts
+class QueryBuilder<Selected extends string = never> {
+  private cols: string[] = [];
+
+  select<C extends string>(col: C): QueryBuilder<Selected | C> {
+    this.cols.push(col);
+    return this as any;
+  }
+
+  execute(this: [Selected] extends [never] ? never : QueryBuilder<Selected>): string {
+    return `SELECT ${this.cols.join(", ")}`;
+  }
+}
+
+new QueryBuilder().select("id").select("email").execute(); // ✅
+// new QueryBuilder().execute(); // ❌ Cannot execute with no columns selected!
+```
+
+---
+
+## Part 4: Compiler Internals, Architecture & Production
+
+### 4.1 The `tsc` Pipeline: Scanner → Parser → Binder → Checker → Emitter
+
+Understanding what `tsc` actually does separates Staff/Principal engineers from everyday TS users:
+
+1. **Scanner (Lexer)** (`scanner.ts`):
+   - Reads raw source text character by character and emits a stream of **Tokens** (`SyntaxKind`), skipping trivia (whitespace/comments) unless needed.
+2. **Parser** (`parser.ts`):
+   - Consumes tokens and constructs an **Abstract Syntax Tree (AST)** composed of `SourceFile` and `Node` objects.
+   - Fault-tolerant: recovers from syntax errors so language services (IDE autocomplete, diagnostics) remain responsive on half-typed files.
+3. **Binder** (`binder.ts`):
+   - Walks the AST and creates **Symbols** (connecting declarations of the same entity across scopes and declaration-merging sites).
+   - Builds the **Control Flow Graph (CFG)** nodes (`FlowNode`) used later for type narrowing.
+   - Runs *per file* independently.
+4. **Checker** (`checker.ts`):
+   - The largest, slowest, and most complex part (~50k+ LOC).
+   - Combines AST + Symbols + CFG to perform **type inference, structural assignability checks, generic instantiation, overload resolution, and semantic diagnostics**.
+   - **Lazy & memoized**: Types are resolved on demand and cached in `TypeChecker` links.
+5. **Emitter** (`emitter.ts` + transformers):
+   - Applies AST transformation pipelines (JSX lowering, decorator transforms, downleveling ES syntax, module transforms, stripping types).
+   - Outputs `.js`, `.js.map`, `.d.ts`, `.d.ts.map` files.
+
+> **Why Vite/esbuild/SWC/tsgo are fast:** esbuild/SWC skip the **Binder & Checker** entirely and only run Scanner → Parser → Transform → Emit (pure single-file syntax stripping). TypeScript 7 (`tsgo`, native Go port) keeps the full Checker but gains ~10x speed from native code + shared-memory parallelism.
+
+---
+
+### 4.2 `tsconfig.json` Mastery
+
+#### `module` vs `moduleResolution`
+| Scenario | `module` | `moduleResolution` | Notes |
+|---|---|---|---|
+| Modern frontend (Vite, Next.js, Webpack 5, esbuild) | `"ESNext"` | `"bundler"` | Allows extensionless imports & respects `package.json` `exports` |
+| Modern Node.js (ESM + CJS dual packages) | `"NodeNext"` | `"NodeNext"` | Enforces explicit `.js` extensions in relative imports matching Node runtime |
+| Library published to npm | `"NodeNext"` or `"ESNext"` | `"NodeNext"` or `"bundler"` | Always pair with `"declaration": true`, `"declarationMap": true` |
+| Legacy CommonJS Node app | `"CommonJS"` | `"node"` (deprecated `node10`) | Avoid for greenfield projects |
+
+#### Essential Hygiene Flags
+- **`isolatedModules: true`**: Guarantees every file can be transpiled in isolation (required for Babel, SWC, esbuild, Vite). Flags `const enum` re-exports and type-only re-exports without `type`.
+- **`verbatimModuleSyntax: true`** (TS 5.0+): Replaces `importsNotUsedAsValues` + `preserveValueImports`. Enforces explicit `import type { Foo }` so bundlers never guess whether an import is erased or has side effects.
+- **`skipLibCheck: true`**: Skips type-checking `.d.ts` files inside `node_modules`. Huge build-time win; use selectively in library CI to verify your *own* emitted `.d.ts`.
+- **`resolveJsonModule: true`**: Allows typed `import data from "./config.json"`.
+- **`noEmit: true`**: Used in bundler-managed apps where `tsc` runs strictly as a type-checker.
+
+#### Project References & Composite Builds (Monorepos)
+For large monorepos (100k–1M+ LOC), split into project references (`tsconfig.json` + `tsc --build`):
+```json
+{
+  "compilerOptions": {
+    "composite": true,
+    "incremental": true,
+    "declaration": true,
+    "declarationMap": true,
+    "tsBuildInfoFile": "./dist/.tsbuildinfo"
+  },
+  "references": [{ "path": "../core" }, { "path": "../ui" }]
+}
+```
+Benefits:
+- **Incremental caching**: unchanged packages are skipped via `.tsbuildinfo` hashes.
+- **Boundary enforcement**: enforces explicit DAG dependencies (no accidental circular imports across packages).
+- **Fast IDE "Go to Definition"**: `declarationMap: true` jumps directly to `.ts` source instead of generated `.d.ts`.
+
+---
+
+### 4.3 Ambient Declarations (`.d.ts`) & Module Augmentation
+
+Use `.d.ts` files to describe runtime shapes implemented in JavaScript, CSS modules, environment variables, or third-party globals.
+
+```ts
+// 1. Typing non-code asset imports (src/env.d.ts)
+declare module "*.svg" {
+  const src: string;
+  export default src;
+}
+
+// 2. Typing process.env safely
+declare global {
+  namespace NodeJS {
+    interface ProcessEnv {
+      readonly DATABASE_URL: string;
+      readonly NODE_ENV: "development" | "production" | "test";
+    }
+  }
+}
+
+// 3. Module augmentation (e.g. extending Express Request)
+import "express";
+declare module "express-serve-static-core" {
+  interface Request {
+    requestId: string;
+    user?: { id: string; roles: readonly string[] };
+  }
+}
+
+// Make sure the file is a module (has at least one import/export) when using `declare global`!
+export {};
+```
+
+> **Trap:** If a `.d.ts` file contains NO `import` or `export`, TypeScript treats it as a **global script**. Adding `export {}` turns it into a module so `declare module` **augments** rather than **overwrites** the third-party module!
+
+---
+
+### 4.4 Monorepo TypeScript Performance Diagnostics
+
+When `tsc` or IDE autocomplete slows down, **measure before guessing**:
+
+```bash
+# 1. Summary timing, memory, instantiation counts, file counts
+tsc --noEmit --extendedDiagnostics
+
+# 2. Discover which files & tsconfig pulled everything in
+tsc --noEmit --listFilesOnly | head -n 50
+tsc --noEmit --explainFiles | grep -A 5 "heavy-pkg"
+
+# 3. Generate Chrome/Perfetto CPU trace of the Checker
+tsc --noEmit --generateTrace ./ts-trace
+npx @typescript/analyze-trace ./ts-trace
+```
+
+**Top 6 Real-World Causes of Slow `tsc`:**
+1. **Huge union comparisons** (e.g., 500+ icon name literals cross-producted in template literals).
+2. **Deeply nested intersections (`&`)** instead of `interface extends` (interfaces cache assignability checks more efficiently).
+3. **Missing explicit return types on exported functions** (forces TS to serialize massive inferred types into `.d.ts` and re-infer across package boundaries).
+4. **Overly generic ORM / validation types** (Prisma, tRPC, Zod chained 40 fields deep without splitting schemas).
+5. **Checking `node_modules` without `skipLibCheck: true`**.
+6. **Circular module imports** forcing repeated re-evaluation during inference.
+
+---
+
+### 4.5 Runtime Validation Synergy (`zod`, `valibot`, `io-ts`)
+
+TypeScript types are **erased at runtime**. They provide **zero protection** against malformed HTTP payloads, database rows, `localStorage`, or third-party webhooks.
+
+**Single Source of Truth Pattern:** Define the runtime schema once and derive the static type with `z.infer<typeof Schema>`.
+
+```ts
+import { z } from "zod";
+
+const UserSchema = z.object({
+  id: z.string().uuid(),
+  email: z.string().email(),
+  role: z.enum(["admin", "member"]).default("member"),
+  createdAt: z.coerce.date(),
+});
+
+type User = z.infer<typeof UserSchema>;
+
+async function fetchUser(id: string): Promise<User> {
+  const res = await fetch(`/api/users/${id}`);
+  const json: unknown = await res.json(); // NEVER trust res.json() as `User`!
+  return UserSchema.parse(json);          // Parses & narrows at system boundary
+}
+```
+
+| Library | Bundle Size | Strengths | Best Fit |
+|---|---|---|---|
+| **Zod** | ~13 kB min+gz | Dominant ecosystem, great DX, rich refinements | Full-stack apps, tRPC, Next.js Server Actions |
+| **Valibot** | ~1–2 kB tree-shaken | Modular functional pipeline, tiny client bundle | Performance-sensitive frontends / edge workers |
+| **io-ts** | ~10 kB | Functional (`Either<Errors, A>`), codecs (encode+decode) | FP-heavy codebases (fp-ts) |
+
+---
+
+### 4.6 TypeScript 5.x Key Features
+
+1. **`const` Type Parameters (TS 5.0)**: Infer literal tuples/objects inside generic calls without forcing callers to write `as const`:
+   ```ts
+   function defineRoutes<const T extends readonly string[]>(routes: T): T {
+     return routes;
+   }
+   const r = defineRoutes(["/home", "/about"]); // readonly ["/home", "/about"]
+   ```
+2. **Stage 3 ECMAScript Decorators (TS 5.0)**: Standards-compliant decorators replacing legacy `experimentalDecorators`.
+3. **Explicit Resource Management: `using` & `await using` (TS 5.2)**: Deterministic cleanup via `[Symbol.dispose]` / `[Symbol.asyncDispose]` (like C# `using` or Python `with`).
+4. **Inferred Type Predicates (TS 5.5)**: `arr.filter((x) => x !== null)` automatically narrows to `T[]` without writing a manual `(x): x is T` guard!
+5. **`NoInfer<T>` (TS 5.4)**: Blocks a parameter position from contributing to generic type inference:
+   ```ts
+   function createFSM<C extends string>(states: C[], initial: NoInfer<C>) {}
+   createFSM(["idle", "loading"], "typo"); // ❌ Caught! Without NoInfer, C widens to include "typo"!
+   ```
+6. **`isolatedDeclarations` (TS 5.5)**: Requires explicit type annotations on exported symbols so `.d.ts` files can be generated in parallel per file without running the full Checker! Huge monorepo CI speedup.
+7. **`erasableSyntaxOnly` (TS 5.8)**: Forbids non-erasable TS syntax (`enum`, parameter properties, namespaces with runtime values) so Node.js can execute `.ts` files directly via type stripping.
+
+---
+
+### 4.7 Incremental Migration Strategy: JavaScript → TypeScript
+
+For a large production JS codebase (100k+ LOC), **never do a big-bang rewrite**. Use a phased ratchet:
+
+1. **Phase 0 — Tooling Setup**: Add `tsconfig.json` with `"allowJs": true`, `"checkJs": false`, `"noEmit": true`, and `"skipLibCheck": true`. Wire `tsc --noEmit` into CI.
+2. **Phase 1 — New Files Only**: Require all *new* files to be `.ts`/`.tsx` with strict rules enforced via ESLint/pre-commit.
+3. **Phase 2 — Core Leaf Modules First**: Convert shared utilities, domain models, and API clients (bottom-up along the dependency graph) to maximize downstream inference benefits.
+4. **Phase 3 — Enable Strictness via Ratchet**:
+   - Turn on `noImplicitAny`, then `strictNullChecks`, file-by-file using `// @ts-expect-error` (with ticket IDs) instead of `// @ts-ignore`.
+   - Use tools like `tsc-strict` or `betterer` to ensure existing error counts only go **down**, never up.
+5. **Phase 4 — Boundary Hardening**: Add runtime validators (`zod`) at API/DB/env boundaries, remove `any` leaks, turn on `noUncheckedIndexedAccess`.
+6. **Phase 5 — Enforce & Measure**: Track `% typed coverage` (`type-coverage`), CI check duration, and `any` count as engineering health metrics.
+
+---
+
+## Part 5: Mermaid Architecture Diagrams
+
+### 5.1 `tsc` Compiler Pipeline
+
+```mermaid
+flowchart LR
+    SRC["Source Code (.ts / .tsx / .d.ts)"] --> SCAN["1. Scanner (Lexer)<br/>Tokens (SyntaxKind)"]
+    SCAN --> PARSE["2. Parser<br/>AST (SourceFile & Nodes)"]
+    PARSE --> BIND["3. Binder<br/>Symbols + Control Flow Graph"]
+    BIND --> CHECK["4. Checker<br/>Type Inference, Variance,<br/>Assignability & Diagnostics"]
+    CHECK --> EMIT["5. Emitter + Transformers<br/>JSX / ES Downlevel / Strip Types"]
+    EMIT --> OUT1[".js / .js.map"]
+    EMIT --> OUT2[".d.ts / .d.ts.map"]
+```
+
+### 5.2 Type Hierarchy Lattice (`unknown` → Types → `never`)
+
+```mermaid
+flowchart TD
+    ANY["any (unsound escape hatch: top & bottom)"]
+    UNKNOWN["unknown (True Top Type)"]
+    EMPTY["{} (All Non-Nullish Values)"]
+    NULLISH["null | undefined"]
+    OBJ["object (Non-Primitives)"]
+    PRIM["Primitives<br/>(string | number | boolean | symbol | bigint)"]
+    VOID["void"]
+    UNDEF["undefined"]
+    NULL["null"]
+    FUNC["Function / Callables"]
+    ARR["Array / Tuple"]
+    LIT["Literal Types ('ok', 42, true)"]
+    NEVER["never (True Bottom Type / Empty Set)"]
+
+    UNKNOWN --> EMPTY
+    UNKNOWN --> NULLISH
+    UNKNOWN --> VOID
+    VOID --> UNDEF
+    NULLISH --> NULL
+    NULLISH --> UNDEF
+    EMPTY --> OBJ
+    EMPTY --> PRIM
+    OBJ --> FUNC
+    OBJ --> ARR
+    PRIM --> LIT
+    FUNC --> NEVER
+    ARR --> NEVER
+    LIT --> NEVER
+    NULL --> NEVER
+    UNDEF --> NEVER
+    ANY -.->|"assignable to/from anything"| UNKNOWN
+    ANY -.->|"bypasses checks"| NEVER
+```
+
+### 5.3 Variance Direction Diagram
+
+```mermaid
+flowchart LR
+    subgraph SUB["Base Subtype Relation"]
+        DOG["Dog"] -->|"Dog extends Animal (Dog <: Animal)"| ANIMAL["Animal"]
+    end
+
+    subgraph COV["Covariant (out) — Producer / Return"]
+        FDOG["() => Dog"] -->|"assignable to"| FANIMAL["() => Animal"]
+    end
+
+    subgraph CONTRA["Contravariant (in) — Consumer / Parameter"]
+        CANIMAL["(a: Animal) => void"] -->|"assignable to"| CDOG["(d: Dog) => void"]
+    end
+
+    subgraph INV["Invariant (in out) — Mutable Box"]
+        BDOG["Box&lt;Dog&gt;"] x--x|"neither direction"| BANIMAL["Box&lt;Animal&gt;"]
+    end
+```
+
+---
+
+## Part 6: 35+ Deep Interview Questions & Answers
+
+### 🟢 Basic (Q1–Q10)
+
+**Q1. What is the difference between `any` and `unknown`?**  
+`any` disables type-checking completely (it is assignable both *to* and *from* every type, except `never`). `unknown` is the **type-safe top type**: anything is assignable *to* `unknown`, but you cannot access properties or call it until you narrow it (via `typeof`, `instanceof`, `in`, or a type guard). Always prefer `unknown` for untrusted inputs and `catch (err)`.
+
+**Q2. What is `never` and when is it used?**  
+`never` is the **bottom type** representing the empty set — values that can never occur. It is used for: (1) functions that always throw or loop forever, (2) **exhaustiveness checking** in `switch` statements over discriminated unions, and (3) filtering out branches in conditional/mapped types (e.g. `Exclude<T, U>`).
+
+**Q3. Explain structural typing in TypeScript. Give one exception.**  
+Two types are compatible if their shapes (members and signatures) match, regardless of their names. One major exception is classes with `private`/`protected` members (or `#private` fields), which behave **nominally** — two separate classes with identical private members are not assignable to each other. Another related rule is **excess property checking** on fresh object literals.
+
+**Q4. Why does TypeScript allow extra properties on a variable passed to a function, but reject them on an object literal?**  
+Excess property checking only runs on *fresh object literals* (directly written in the assignment/argument/return) to catch typos like `{ colr: "red" }`. Assigning the object to a variable first removes freshness, so standard structural subtyping applies.
+
+**Q5. What is the difference between `type` and `interface`?**  
+`interface` only describes object/callable shapes, supports **declaration merging**, enforces immediate conflict checks on `extends`, and is slightly faster for the checker in large hierarchies. `type` can alias *anything* (primitives, unions, tuples, mapped/conditional types) and composes with `&`, where conflicting properties silently collapse to `never`.
+
+**Q6. What does `as const` do?**  
+It applies a deep readonly literal assertion: primitive values stay literal types (`"admin"` instead of `string`), object properties become `readonly` and literal, and array literals become `readonly` tuples.
+
+**Q7. Why are `as const` objects generally preferred over TypeScript `enum`?**  
+`enum` emits runtime IIFE code (numeric enums even emit reverse mappings, hurting tree-shaking), behaves subtly with `isolatedModules`/`const enum`, and fails `erasableSyntaxOnly` (TS 5.8+). An `as const` object plus `(typeof OBJ)[keyof typeof OBJ]` produces clean JS, works in every bundler/transpiler, and stays 100% erasable.
+
+**Q8. What is the difference between `{}` and `object` in TypeScript?**  
+`{}` matches **every non-nullish value** — including primitives like `42` and `"hello"`! `object` matches only **non-primitive** values (objects, arrays, functions). For a truly empty object, use `Record<PropertyKey, never>`.
+
+**Q9. Does TypeScript exist at runtime?**  
+No (with a few legacy exceptions like `enum`, parameter properties `constructor(public x: number)`, and namespaces with runtime values). All interfaces, type aliases, generics, and annotations are **completely erased** during compilation. Use runtime validation (`zod`/`valibot`) for external data.
+
+**Q10. What is the difference between `// @ts-ignore` and `// @ts-expect-error`?**  
+`// @ts-ignore` blindly silences errors on the next line forever — even after the bug is fixed. `// @ts-expect-error` **fails compilation** if the next line *stops* having an error, making it self-cleaning and ideal for tests and incremental migrations.
+
+---
+
+### 🟡 Intermediate (Q11–Q20)
+
+**Q11. What is included in `"strict": true` — and what important flags are NOT included?**  
+Included: `strictNullChecks`, `noImplicitAny`, `strictFunctionTypes`, `strictBindCallApply`, `strictPropertyInitialization`, `noImplicitThis`, `alwaysStrict`, `useUnknownInCatchVariables`.  
+*Not* included (add explicitly!): `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`.
+
+**Q12. What does `noUncheckedIndexedAccess` change?**  
+Indexing an array (`arr[0]`) or dictionary (`map[key]`) produces `T | undefined` instead of `T`, forcing you to handle missing keys/out-of-bounds reads explicitly.
+
+**Q13. How does `exactOptionalPropertyTypes` differ from standard optional properties?**  
+With it off, `a?: string` lets you both omit `a` AND pass `{ a: undefined }`. With it on, `a?: string` means `a` may be *omitted*, not explicitly set to `undefined` (unless typed `a?: string | undefined`). This prevents bugs when using `"a" in obj` or spreading defaults.
+
+**Q14. Why are discriminated unions better than a bag of optional booleans?**  
+With `{ loading?: boolean; error?: Error; data?: T }`, invalid states (e.g. `loading: true` AND `error` set) are legal and must be guarded everywhere. A discriminated union (`{ status: "loading" } | { status: "error"; error: Error } | { status: "success"; data: T }`) makes **impossible states unrepresentable** and unlocks exhaustive `switch` checks with `never`.
+
+**Q15. Explain the difference between a type predicate (`x is T`) and an assertion function (`asserts x is T`).**  
+A type predicate returns a `boolean` and narrows `x` inside the truthy branch (e.g. `if (isUser(x))`). An assertion function returns `void` (throws on failure) and narrows `x` for the **rest of the enclosing scope** after the call. Note: neither is verified by the compiler against the runtime check logic.
+
+**Q16. Why does `() => 42` match `() => void`?**  
+Because `void` in a *callback return position* means "the caller promises to ignore whatever you return." This allows passing `items.forEach(item => result.push(item))` even though `Array.prototype.push` returns a `number`.
+
+**Q17. When should you use function overloads vs union parameters?**  
+Prefer **union parameters** whenever the return type doesn't depend on the specific input variant (overloads also fail when callers pass a union type directly!). Use **overloads** (or conditional return types) when input type `A` guarantees output type `X` while input type `B` guarantees output type `Y`.
+
+**Q18. What is the difference between `keyof (A | B)` and `keyof (A & B)`?**  
+`keyof (A | B)` = `(keyof A) & (keyof B)` (only keys guaranteed on *every* branch of the union).  
+`keyof (A & B)` = `(keyof A) | (keyof B)` (all keys from *either* side of the intersection).
+
+**Q19. Why does `strictFunctionTypes` not catch unsound method overrides in interfaces/classes?**  
+Because TypeScript intentionally keeps **method syntax** (`add(x: T): void`) **bivariant** so that common patterns like passing `Array<Dog>` where `Array<Animal>` is expected continue to compile. Property function syntax (`add: (x: T) => void`) is strictly **contravariant**.
+
+**Q20. How do `readonly T[]` and `T[]` relate in subtyping?**  
+`T[]` is a subtype of `readonly T[]` (you can pass a mutable array where a readonly array is expected). The reverse is rejected so functions promising not to mutate can safely read while callers cannot pass a readonly array to code that mutates it.
+
+---
+
+### 🟠 Advanced (Q21–Q28)
+
+**Q21. What is a distributive conditional type, and how do you disable distribution?**  
+When `T` is a naked type parameter in `T extends U ? X : Y`, TypeScript evaluates the condition separately for each member of the union `T` and unions the results. To **disable** distribution (e.g., to check `[T] extends [never]` or `[T] extends [U]`), wrap both sides in a tuple: `[T] extends [U] ? X : Y`.
+
+**Q22. Why does `T extends never ? true : false` return `never` when `T = never`?**  
+Because `never` is the **empty union** (0 members). Distributing over 0 members produces 0 evaluations, yielding `never`. Wrap in tuples (`[T] extends [never] ? true : false`) to get `true`.
+
+**Q23. How does `infer` behave in covariant vs contravariant positions when multiple candidates exist?**  
+Multiple `infer` candidates in **covariant** positions (object properties, return types) produce a **union** (`string | number`). Multiple candidates in **contravariant** positions (function parameters) produce an **intersection** (`A & B`). This exact rule is used to implement `UnionToIntersection<U>`.
+
+**Q24. Explain homomorphic vs non-homomorphic mapped types.**  
+A homomorphic mapped type (`{ [K in keyof T]: ... }`) iterates directly over `keyof T`, preserving `readonly` and `?` modifiers and mapping arrays/tuples into arrays/tuples. A non-homomorphic mapped type (`{ [K in SomeUnion]: ... }`) drops those modifiers and always produces a plain object type.
+
+**Q25. How do branded/opaque types work, and what problem do they solve?**  
+They intersect a primitive with a phantom property keyed by a `unique symbol` (`string & { readonly [__brand]: "UserId" }`). At runtime it is still a plain string (zero overhead), while at compile time TypeScript rejects mixing `UserId` and `OrderId` or passing unvalidated raw strings.
+
+**Q26. How does `satisfies` differ from a type annotation (`:`) and a type assertion (`as`)?**  
+- `: Type` validates the value **and replaces** its inferred type with `Type` (widening away literal keys/narrow branches).
+- `as Type` **forces** the type without full validation (can hide bugs / be unsound).
+- `satisfies Type` validates conformance **without discarding** the exact inferred literal/narrowed shape.
+
+**Q27. What are tail-recursive conditional types in TS 4.5+?**  
+Normally recursion depth is capped at ~50 instantiations (`TS2589`). When a recursive call is directly in **tail position** (no outer wrapping/work performed on the return value, typically using an accumulator parameter), TypeScript iteratively evaluates it up to ~1,000 steps.
+
+**Q28. What does `NoInfer<T>` (TS 5.4) solve?**  
+In `function pick<T extends string>(items: T[], defaultItem: T)`, passing `pick(["a", "b"], "c")` widens `T` to `"a" | "b" | "c"` instead of erroring. Typing `defaultItem: NoInfer<T>` prevents that parameter from influencing inference so `"c"` is immediately flagged as invalid.
+
+---
+
+### 🔴 Staff / Architect (Q29–Q36)
+
+**Q29. Walk through the `tsc` compiler pipeline and explain where most build time is spent.**  
+`Scanner → Parser → Binder → Checker → Emitter`. Most CPU time and memory live in the **Checker** (`checker.ts`), which lazily resolves types, instantiates generics, and caches structural assignability results across the whole program graph.
+
+**Q30. How would you diagnose and fix a `tsc` build that jumped from 15s to 2m in a monorepo?**  
+1. Run `tsc --extendedDiagnostics` to inspect instantiation count, memory, and check time.
+2. Run `tsc --generateTrace ./trace && npx @typescript/analyze-trace ./trace` to pinpoint exact hot files/types.
+3. Common fixes: replace deep `&` chains with `interface extends`, add explicit return types to exported functions (enables `isolatedDeclarations`), split giant unions/template-literal cross-products, enable `skipLibCheck: true`, add **project references** with `composite: true` + `incremental: true`, and break circular imports.
+
+**Q31. What is `isolatedDeclarations` (TS 5.5) and why is it a game-changer for large orgs?**  
+It enforces explicit annotations on exported values/functions/classes so `.d.ts` files can be emitted **per file in parallel** by fast tools (oxc, swc, tsgo) without waiting for the single-threaded Checker to finish cross-file inference. In large monorepos this enables true parallel builds and much faster CI critical paths.
+
+**Q32. Why should you care about `in`/`out` variance annotations when authoring a shared library?**  
+Besides documenting API variance contracts, explicit `in`/`out` annotations short-circuit expensive structural comparisons in the Checker — letting TypeScript check variance in $O(1)$ instead of recursively instantiating complex generic members.
+
+**Q33. Design a zero-downtime migration strategy from 300k LOC JavaScript to strict TypeScript.**  
+Enable `allowJs: true` + `noEmit: true` in CI → enforce `.ts` for all new files → convert leaf shared utilities/domain models bottom-up → add strictness flags one by one via a **ratchet** (error counts can only decrease; use `@ts-expect-error` with owners/tickets) → pair API/DB boundaries with runtime validators (`zod`) → track typed coverage & `any` count.
+
+**Q34. What is the difference between `moduleResolution: "bundler"` and `"nodenext"`?**  
+`"bundler"` models Vite/Webpack/esbuild behavior (allows extensionless imports and respects `package.json` `exports`/`imports`). `"nodenext"` models Node.js runtime resolution strictly (requires explicit `.js` extensions in relative ESM imports and respects `"type": "module"` vs `"commonjs"`).
+
+**Q35. How do you prevent type-level complexity from hurting team velocity?**  
+Adopt a clear boundary rule: **type gymnastics are acceptable inside small, well-tested library internals**, not scattered across product code. Keep application types flat, prefer discriminated unions over clever conditional types, test tricky public types with `expectTypeOf` / `tsd`, and include explicit `Prettify<T>` where it improves IDE hover readability.
+
+**Q36. Explain `using` / `await using` (TS 5.2) and where it fits in backend Node.js services.**  
+Implements TC39 Explicit Resource Management. Any object with `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` is automatically cleaned up when the enclosing block exits (even on thrown exceptions) — ideal for DB transactions, file descriptors, locks, and OpenTelemetry spans, eliminating leaked resources from forgotten `try/finally` blocks.
+
+---
+
+## Part 7: 15 Type-Level Coding Challenges
+
+> Each solution below compiles cleanly under `"strict": true` in TypeScript 5.x.
+
+### Challenge 1: `DeepPartial<T>`
+Make every nested object property optional (preserving functions, dates, arrays appropriately).
+```ts
+type DeepPartial<T> = T extends (...args: any[]) => any
+  ? T
+  : T extends readonly (infer U)[]
+    ? DeepPartial<U>[]
+    : T extends object
+      ? { [K in keyof T]?: DeepPartial<T[K]> }
+      : T;
+```
+**Key idea:** Stop recursion on callables and primitives; handle arrays explicitly.
+
+### Challenge 2: `DeepReadonly<T>`
+Recursively mark all properties `readonly` while leaving functions intact.
+```ts
+type DeepReadonly<T> = T extends (...args: any[]) => any
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+```
+
+### Challenge 3: `Mutable<T>`
+Remove `readonly` from all top-level properties.
+```ts
+type Mutable<T> = {
+  -readonly [K in keyof T]: T[K];
+};
+```
+
+### Challenge 4: `Merge<A, B>`
+Merge two object types where keys from `B` override keys from `A`.
+```ts
+type Merge<A extends object, B extends object> = {
+  [K in keyof A | keyof B]: K extends keyof B
+    ? B[K]
+    : K extends keyof A
+      ? A[K]
+      : never;
+};
+```
+**Why better than `A & B`?** Conflicting property types are cleanly replaced by `B[K]` instead of intersecting to `never`.
+
+### Challenge 5: `IsEqual<X, Y>`
+Exact structural type equality (handles `any`, `never`, `readonly`, optional vs required!).
+```ts
+type IsEqual<X, Y> =
+  (<T>() => T extends X ? 1 : 2) extends
+  (<T>() => T extends Y ? 1 : 2)
+    ? true
+    : false;
+```
+**Why it works:** TypeScript uses strict internal identity comparison when checking assignability between two identical generic conditional function signatures. It is the canonical helper used in `type-fest` and `type-challenges`.
+
+### Challenge 6: `UnionToIntersection<U>`
+Convert `A | B | C` into `A & B & C`.
+```ts
+type UnionToIntersection<U> =
+  (U extends any ? (k: U) => void : never) extends
+  ((k: infer I) => void)
+    ? I
+    : never;
+```
+**How it works:**
+1. `U extends any ? (k: U) => void : never` **distributes** over `U`, producing `((k: A) => void) | ((k: B) => void)`.
+2. Matching against `(k: infer I) => void` places `I` in a **contravariant** parameter position, so TS infers the **intersection** `A & B`.
+
+### Challenge 7: `TupleToUnion<T>`
+Convert `[string, number, boolean]` to `string | number | boolean`.
+```ts
+type TupleToUnion<T extends readonly unknown[]> = T[number];
+```
+
+### Challenge 8: `GetRouteParams<Path>`
+Extract `{ orgId: string; repoId: string }` from `"/orgs/:orgId/repos/:repoId"`.
+```ts
+type ExtractParamNames<Path extends string> =
+  Path extends `${string}:${infer Param}/${infer Rest}`
+    ? Param | ExtractParamNames<`/${Rest}`>
+    : Path extends `${string}:${infer Param}`
+      ? Param
+      : never;
+
+type GetRouteParams<Path extends string> = {
+  [K in ExtractParamNames<Path>]: string;
+};
+```
+
+### Challenge 9: `RequiredKeys<T>`
+Extract a union of all keys in `T` that are **required** (not optional).
+```ts
+type RequiredKeys<T> = {
+  [K in keyof T]-?: {} extends Pick<T, K> ? never : K;
+}[keyof T];
+```
+**How it works:** If `K` is optional, `{}` is assignable to `Pick<T, K>` → maps to `never`. If `K` is required, `{}` is NOT assignable → keeps `K`.
+
+### Challenge 10: `StrictOmit<T, K>`
+Like `Omit<T, K>`, but rejects keys `K` that do not exist on `T` (catches typos!).
+```ts
+type StrictOmit<T, K extends keyof T> = Pick<T, Exclude<keyof T, K>>;
+```
+
+### Challenge 11: `Split<S, Sep>`
+Split a string literal into a tuple of substrings.
+```ts
+type Split<
+  S extends string,
+  Sep extends string,
+  Acc extends string[] = []
+> = string extends S
+  ? string[]
+  : S extends ""
+    ? Acc
+    : S extends `${infer Head}${Sep}${infer Tail}`
+      ? Split<Tail, Sep, [...Acc, Head]>
+      : [...Acc, S];
+
+type Parts = Split<"a/b/c", "/">; // ["a", "b", "c"]
+```
+Tail-recursive accumulator handles long paths cleanly.
+
+### Challenge 12: `CamelCase<S>`
+Convert `"hello_world_foo"` or `"hello-world-foo"` to `"helloWorldFoo"`.
+```ts
+type CamelCase<S extends string> =
+  S extends `${infer Head}_${infer Tail}`
+    ? `${Lowercase<Head>}${Capitalize<CamelCase<Tail>>}`
+    : S extends `${infer Head}-${infer Tail}`
+      ? `${Lowercase<Head>}${Capitalize<CamelCase<Tail>>}`
+      : Lowercase<S>;
+```
+
+### Challenge 13: `PathKeys<T>`
+Generate dot-separated key paths for nested objects (e.g. `"user" | "user.name" | "user.address.city"`).
+```ts
+type PathKeys<T, Prefix extends string = ""> = T extends object
+  ? {
+      [K in keyof T & (string | number)]:
+        | `${Prefix}${K}`
+        | (T[K] extends readonly unknown[] | ((...args: any[]) => any)
+            ? never
+            : PathKeys<T[K], `${Prefix}${K}.`>);
+    }[keyof T & (string | number)]
+  : never;
+```
+
+### Challenge 14: `Promisify<T>`
+Wrap every method on an object/service so its return type becomes a `Promise`.
+```ts
+type PromisifyFn<F> = F extends (...args: infer A) => infer R
+  ? (...args: A) => Promise<Awaited<R>>
+  : F;
+
+type Promisify<T> = {
+  [K in keyof T]: PromisifyFn<T[K]>;
+};
+```
+Using `Promise<Awaited<R>>` avoids accidentally creating `Promise<Promise<X>>`.
+
+### Challenge 15: `Curry<Fn>`
+Convert `(a: string, b: number, c: boolean) => void` into `(a: string) => (b: number) => (c: boolean) => void`.
+```ts
+type Curry<F> = F extends (...args: infer Args) => infer Return
+  ? Args extends [infer First, ...infer Rest]
+    ? Rest extends []
+      ? (arg: First) => Return
+      : (arg: First) => Curry<(...args: Rest) => Return>
+    : () => Return
+  : never;
+```
+
+---
+
+## Part 8: Common Pitfalls, Anti-Patterns & 2-Minute Quick Revision Cheat Sheet
+
+### Bad vs Good Anti-Patterns Table
+
+| # | Anti-Pattern (Bad) | Idiomatic Fix (Good) | Why |
+|---|---|---|---|
+| 1 | `function parse(x: any)` | `function parse(x: unknown)` + narrowing | `any` silently infects callers |
+| 2 | `catch (e: any) { console.log(e.message) }` | `catch (e) { if (e instanceof Error) ... }` | Anything can be thrown in JS |
+| 3 | `const user = await res.json() as User` | `const user = UserSchema.parse(await res.json())` | `as` performs zero runtime validation |
+| 4 | `{ loading: boolean; data?: T; err?: E }` | Discriminated union on `status` | Prevents impossible state combinations |
+| 5 | `enum Role { Admin, User }` | `const ROLE = { Admin: "admin", User: "user" } as const` | Avoids runtime emit & reverse mappings |
+| 6 | `// @ts-ignore` | `// @ts-expect-error -- ticket #123` | Fails automatically once fixed |
+| 7 | `data!.user!.name` (non-null assertion chain) | Guard / optional chaining `data?.user?.name` | `!` silently causes runtime `TypeError` |
+| 8 | `obj: {}` meaning "empty object" | `obj: Record<PropertyKey, never>` | `{}` accepts numbers, strings, booleans |
+| 9 | `Function` / `Object` / `String` | `(...args: unknown[]) => unknown` / `object` / `string` | Boxed/untyped globals weaken checking |
+| 10 | Missing explicit return types on exported APIs | Annotate exported function return types | Prevents accidental breaking changes & speeds up `tsc` / `isolatedDeclarations` |
+| 11 | `Object.keys(obj) as (keyof typeof obj)[]` blindly | Check runtime keys / helper with caveat | Structural objects may have extra runtime keys |
+| 12 | `if (count)` for optional numbers | `if (count !== undefined)` | Avoids treating `0` as missing |
+
+---
+
+### ⚡ 2-Minute Quick Revision Cheat Sheet
+
+- **Structural typing:** Shape matches = compatible. Exceptions: `private`/`#private` (nominal), excess property checks (fresh literals only).
+- **Lattice:** `unknown` (top, safe) ⊇ `{}` (non-nullish) ⊇ `object` / primitives ⊇ literals ⊇ `never` (bottom, empty). `any` bypasses the lattice.
+- **`type` vs `interface`:** `interface` = declaration merging, faster checker caching, strict `extends`. `type` = unions, tuples, conditional/mapped types, `&` silently collapses conflicts to `never`.
+- **Strictness:** `"strict": true` misses `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` — turn them on!
+- **Narrowing:** `typeof`, `instanceof`, `in`, equality (`== null`), discriminated unions + `assertNever(x: never)`, predicates (`x is T`), assertions (`asserts x is T`).
+- **Variance:** Outputs/returns are **covariant** (`out`). Parameters are **contravariant** (`in`). Mutable boxes are **invariant** (`in out`). Method syntax is **bivariant** (legacy unsoundness).
+- **Distribution:** Naked `T extends U ? X : Y` distributes over unions (`never` → `never`). Wrap `[T] extends [U]` to stop distribution.
+- **`infer`:** Covariant multiple matches → **union**. Contravariant multiple matches → **intersection** (`UnionToIntersection`).
+- **`satisfies`:** Checks conformance *without* widening or losing exact literal types.
+- **Branded types:** `string & { readonly [__brand]: "Id" }` = nominal safety at zero runtime cost.
+- **TS 5.x highlights:** `const` type params (5.0), `verbatimModuleSyntax` (5.0), `using` (5.2), `NoInfer<T>` (5.4), inferred predicates & `isolatedDeclarations` (5.5), `erasableSyntaxOnly` (5.8).
+- **Compiler pipeline:** `Scanner → Parser → Binder (Symbols + CFG) → Checker (slowest, lazy/cached) → Emitter`.
+- **Perf triage:** `--extendedDiagnostics` → `--generateTrace` + `@typescript/analyze-trace` → `composite: true` + `incremental: true` + `skipLibCheck: true` + `isolatedDeclarations`.
+- **Runtime safety:** TS is erased at runtime → validate every boundary with `zod` / `valibot` (`z.infer<typeof Schema>`).
