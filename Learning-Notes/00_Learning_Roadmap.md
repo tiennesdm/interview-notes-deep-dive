@@ -41,6 +41,13 @@ Every course book follows the same proven 7-module structure:
 17. [17_Cyber_Security_Learning_Guide.md](./17_Cyber_Security_Learning_Guide.md) — CIA/risk, networking, OWASP Top 10:2025, crypto, Zero Trust, SIEM, NIST CSF 2.0
 18. [18_Project_Management_Learning_Guide.md](./18_Project_Management_Learning_Guide.md) — Charter, WBS/CPM, Agile/Scrum, RAID, EVM, vendor mgmt, scaling & AI delivery
 
+### 🧠 ML, Deep Learning, Architecture & DSA Track
+19. [19_Machine_Learning_Learning_Guide.md](./19_Machine_Learning_Learning_Guide.md) — Pandas/sklearn pipelines, Trees/XGBoost, clustering, A/B testing, SHAP, FastAPI MLOps
+20. [20_Deep_Learning_Learning_Guide.md](./20_Deep_Learning_Learning_Guide.md) — PyTorch, autograd, CNN/ResNet, Mini-Transformer, LoRA/QLoRA, DDP & vLLM
+21. [21_Solution_Architect_Learning_Guide.md](./21_Solution_Architect_Learning_Guide.md) — C4/ADRs, capacity math, HA/DR, cloud, Zero Trust, FinOps & RFP/POC mastery
+22. [22_System_Design_Learning_Guide.md](./22_System_Design_Learning_Guide.md) — DNS/LB/caching, sharding, queues, CAP/Raft, Saga/Outbox, guided HLD labs
+23. [23_DSA_Learning_Guide.md](./23_DSA_Learning_Guide.md) — Big-O, recursion, hash maps, lists, trees, heaps, tries, graphs, backtracking & DP from scratch
+
 ---
 
 ## 🧭 Recommended Zero-to-Pro Learning Paths

@@ -1,9 +1,9 @@
-# 🚀 Complete 2025–2026 Learning & Deep-Dive Interview Library (60,172+ Lines | 38 Books)
+# 🚀 Complete 2025–2026 Learning & Deep-Dive Interview Library (72,800+ Lines | 47 Books)
 
 A massive, textbook-level dual library designed so **anyone — from an absolute beginner to a Staff Engineer / Principal Architect / Director — can learn from scratch AND crack top interviews**:
 
-1. **📚 Root Folder (`01`–`20`) — Deep-Dive Interview Bibles** (~38,575 lines, 2.6 MB): Engine/protocol internals, production blueprints, 80+ war stories, ~900+ Q&As, 200 verbatim 60s/3m scripts, 120 trap chains, Bar-Raiser rubrics, 400 flashcards, **64 solved DSA problems**, and **40 zero-stub JS/React machine-coding solutions**.
-2. **🎓 [`Learning-Notes/`](./Learning-Notes/00_Learning_Roadmap.md) — Beginner → Advanced Course Books** (**21,597 lines, 880 KB, 18 Books**): Step-by-step tutorials with plain-English explanations, analogies, line-by-line setup, progressive runnable examples, **54 mini-projects**, **180 practice exercises WITH complete solutions**, common beginner mistakes, and mastery checklists!
+1. **📚 Root Folder (`01`–`24`) — Deep-Dive Interview Bibles** (~44,800+ lines): Engine/protocol internals, production blueprints, 100+ war stories, ~1,050+ Q&As, 240 verbatim 60s/3m scripts, 144 trap chains, Bar-Raiser rubrics, 480 flashcards, **64 solved DSA problems**, **40 zero-stub JS/React machine-coding solutions**, and **18 worked HLD/SA case studies**.
+2. **🎓 [`Learning-Notes/`](./Learning-Notes/00_Learning_Roadmap.md) — Beginner → Advanced Course Books** (**27,900+ lines, 23 Books**): Step-by-step tutorials with plain-English explanations, analogies, line-by-line setup, progressive runnable examples, **69 mini-projects/labs**, **230 practice exercises WITH complete solutions**, common beginner mistakes, and mastery checklists!
 
 Every single guide includes:
 - Core Fundamentals & Mental Models
@@ -63,6 +63,14 @@ Every single guide includes:
 | 19 | [19_DSA_and_Coding_Questions_Bank.md](./19_DSA_and_Coding_Questions_Bank.md) | 2,366 | 103 KB |
 | 20 | [20_Frontend_and_JS_Machine_Coding_Bank.md](./20_Frontend_and_JS_Machine_Coding_Bank.md) | 3,711 | 126 KB |
 
+### 🤖 Machine Learning, Deep Learning, Solution Architect & System Design
+| # | Guide | Lines | Size |
+|---|---|---:|---:|
+| 21 | [21_Machine_Learning_Interview_Notes.md](./21_Machine_Learning_Interview_Notes.md) | 1,534 | 127 KB |
+| 22 | [22_Deep_Learning_Interview_Notes.md](./22_Deep_Learning_Interview_Notes.md) | 1,528 | 118 KB |
+| 23 | [23_Solution_Architect_Interview_Notes.md](./23_Solution_Architect_Interview_Notes.md) | 1,569 | 131 KB |
+| 24 | [24_System_Design_Interview_Notes.md](./24_System_Design_Interview_Notes.md) | 1,610 | 100 KB |
+
 ---
 
 ## 🎓 Beginner → Advanced Learning Course Books (`Learning-Notes/`)
@@ -89,6 +97,11 @@ Start here if you want to **learn step-by-step from zero** — full index: [00_L
 | 16 | [16_Enterprise_Software_Learning_Guide.md](./Learning-Notes/16_Enterprise_Software_Learning_Guide.md) | 940 | 44 KB |
 | 17 | [17_Cyber_Security_Learning_Guide.md](./Learning-Notes/17_Cyber_Security_Learning_Guide.md) | 918 | 53 KB |
 | 18 | [18_Project_Management_Learning_Guide.md](./Learning-Notes/18_Project_Management_Learning_Guide.md) | 890 | 56 KB |
+| 19 | [19_Machine_Learning_Learning_Guide.md](./Learning-Notes/19_Machine_Learning_Learning_Guide.md) | 1,230 | 53 KB |
+| 20 | [20_Deep_Learning_Learning_Guide.md](./Learning-Notes/20_Deep_Learning_Learning_Guide.md) | 1,355 | 61 KB |
+| 21 | [21_Solution_Architect_Learning_Guide.md](./Learning-Notes/21_Solution_Architect_Learning_Guide.md) | 1,049 | 68 KB |
+| 22 | [22_System_Design_Learning_Guide.md](./Learning-Notes/22_System_Design_Learning_Guide.md) | 1,018 | 63 KB |
+| 23 | [23_DSA_Learning_Guide.md](./Learning-Notes/23_DSA_Learning_Guide.md) | 1,690 | 60 KB |
 
 ---
 
