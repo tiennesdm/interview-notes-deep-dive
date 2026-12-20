@@ -1,6 +1,9 @@
-# 🚀 Complete 2025–2026 Researched Deep-Dive Interview Bibles (38,575 Lines | 2.6 MB)
+# 🚀 Complete 2025–2026 Learning & Deep-Dive Interview Library (60,172+ Lines | 38 Books)
 
-A textbook-level, **Basic → Intermediate → Advanced → Staff / Architect / Director** interview preparation library covering **20 core domains** — researched against the **latest 2025–2026 ecosystem shifts, LTS releases, protocols, and real company bar-raiser rubrics**.
+A massive, textbook-level dual library designed so **anyone — from an absolute beginner to a Staff Engineer / Principal Architect / Director — can learn from scratch AND crack top interviews**:
+
+1. **📚 Root Folder (`01`–`20`) — Deep-Dive Interview Bibles** (~38,575 lines, 2.6 MB): Engine/protocol internals, production blueprints, 80+ war stories, ~900+ Q&As, 200 verbatim 60s/3m scripts, 120 trap chains, Bar-Raiser rubrics, 400 flashcards, **64 solved DSA problems**, and **40 zero-stub JS/React machine-coding solutions**.
+2. **🎓 [`Learning-Notes/`](./Learning-Notes/00_Learning_Roadmap.md) — Beginner → Advanced Course Books** (**21,597 lines, 880 KB, 18 Books**): Step-by-step tutorials with plain-English explanations, analogies, line-by-line setup, progressive runnable examples, **54 mini-projects**, **180 practice exercises WITH complete solutions**, common beginner mistakes, and mastery checklists!
 
 Every single guide includes:
 - Core Fundamentals & Mental Models
@@ -59,6 +62,33 @@ Every single guide includes:
 | 18 | [18_TypeScript_Interview_Notes.md](./18_TypeScript_Interview_Notes.md) | 2,012 | 105 KB |
 | 19 | [19_DSA_and_Coding_Questions_Bank.md](./19_DSA_and_Coding_Questions_Bank.md) | 2,366 | 103 KB |
 | 20 | [20_Frontend_and_JS_Machine_Coding_Bank.md](./20_Frontend_and_JS_Machine_Coding_Bank.md) | 3,711 | 126 KB |
+
+---
+
+## 🎓 Beginner → Advanced Learning Course Books (`Learning-Notes/`)
+
+Start here if you want to **learn step-by-step from zero** — full index: [00_Learning_Roadmap.md](./Learning-Notes/00_Learning_Roadmap.md)
+
+| # | Course Book | Lines | Size |
+|---|---|---:|---:|
+| 01 | [01_HTML_Learning_Guide.md](./Learning-Notes/01_HTML_Learning_Guide.md) | 1,339 | 50 KB |
+| 02 | [02_CSS_Learning_Guide.md](./Learning-Notes/02_CSS_Learning_Guide.md) | 1,289 | 40 KB |
+| 03 | [03_JavaScript_Learning_Guide.md](./Learning-Notes/03_JavaScript_Learning_Guide.md) | 1,560 | 50 KB |
+| 04 | [04_TypeScript_Learning_Guide.md](./Learning-Notes/04_TypeScript_Learning_Guide.md) | 1,222 | 39 KB |
+| 05 | [05_React_Learning_Guide.md](./Learning-Notes/05_React_Learning_Guide.md) | 1,587 | 56 KB |
+| 06 | [06_NextJS_Learning_Guide.md](./Learning-Notes/06_NextJS_Learning_Guide.md) | 1,239 | 44 KB |
+| 07 | [07_React_Native_Learning_Guide.md](./Learning-Notes/07_React_Native_Learning_Guide.md) | 1,391 | 55 KB |
+| 08 | [08_Website_Development_Learning_Guide.md](./Learning-Notes/08_Website_Development_Learning_Guide.md) | 928 | 41 KB |
+| 09 | [09_NodeJS_Learning_Guide.md](./Learning-Notes/09_NodeJS_Learning_Guide.md) | 1,490 | 50 KB |
+| 10 | [10_Java_Learning_Guide.md](./Learning-Notes/10_Java_Learning_Guide.md) | 1,264 | 44 KB |
+| 11 | [11_Python_Learning_Guide.md](./Learning-Notes/11_Python_Learning_Guide.md) | 1,389 | 46 KB |
+| 12 | [12_DevOps_Learning_Guide.md](./Learning-Notes/12_DevOps_Learning_Guide.md) | 968 | 32 KB |
+| 13 | [13_AWS_Learning_Guide.md](./Learning-Notes/13_AWS_Learning_Guide.md) | 1,050 | 44 KB |
+| 14 | [14_GCP_Learning_Guide.md](./Learning-Notes/14_GCP_Learning_Guide.md) | 911 | 39 KB |
+| 15 | [15_Agentic_AI_Learning_Guide.md](./Learning-Notes/15_Agentic_AI_Learning_Guide.md) | 1,167 | 54 KB |
+| 16 | [16_Enterprise_Software_Learning_Guide.md](./Learning-Notes/16_Enterprise_Software_Learning_Guide.md) | 940 | 44 KB |
+| 17 | [17_Cyber_Security_Learning_Guide.md](./Learning-Notes/17_Cyber_Security_Learning_Guide.md) | 918 | 53 KB |
+| 18 | [18_Project_Management_Learning_Guide.md](./Learning-Notes/18_Project_Management_Learning_Guide.md) | 890 | 56 KB |
 
 ---
 
