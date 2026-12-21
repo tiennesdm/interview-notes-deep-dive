@@ -1,9 +1,9 @@
-# 🚀 Complete 2025–2026 Learning & Deep-Dive Interview Library (72,800+ Lines | 47 Books)
+# 🚀 Complete 2025–2026 Learning & Deep-Dive Interview Library (78,900+ Lines | 55 Books)
 
 A massive, textbook-level dual library designed so **anyone — from an absolute beginner to a Staff Engineer / Principal Architect / Director — can learn from scratch AND crack top interviews**:
 
-1. **📚 Root Folder (`01`–`24`) — Deep-Dive Interview Bibles** (~44,800+ lines): Engine/protocol internals, production blueprints, 100+ war stories, ~1,050+ Q&As, 240 verbatim 60s/3m scripts, 144 trap chains, Bar-Raiser rubrics, 480 flashcards, **64 solved DSA problems**, **40 zero-stub JS/React machine-coding solutions**, and **18 worked HLD/SA case studies**.
-2. **🎓 [`Learning-Notes/`](./Learning-Notes/00_Learning_Roadmap.md) — Beginner → Advanced Course Books** (**27,900+ lines, 23 Books**): Step-by-step tutorials with plain-English explanations, analogies, line-by-line setup, progressive runnable examples, **69 mini-projects/labs**, **230 practice exercises WITH complete solutions**, common beginner mistakes, and mastery checklists!
+1. **📚 Root Folder (`01`–`28`) — Deep-Dive Interview Bibles** (~48,500+ lines): Engine/protocol internals, production blueprints, 100+ war stories, ~1,050+ Q&As, 240 verbatim 60s/3m scripts, 144 trap chains, Bar-Raiser rubrics, 480 flashcards, **64 solved DSA problems**, **40 zero-stub JS/React machine-coding solutions**, and **18 worked HLD/SA case studies**.
+2. **🎓 [`Learning-Notes/`](./Learning-Notes/00_Learning_Roadmap.md) — Beginner → Advanced Course Books** (**29,300+ lines, 27 Books**): Step-by-step tutorials with plain-English explanations, analogies, line-by-line setup, progressive runnable examples, **69 mini-projects/labs**, **230 practice exercises WITH complete solutions**, common beginner mistakes, and mastery checklists!
 
 Every single guide includes:
 - Core Fundamentals & Mental Models
@@ -21,7 +21,7 @@ Every single guide includes:
 
 ---
 
-## 📚 Master Library (20 Deep-Dive Guides)
+## 📚 Master Library (28 Deep-Dive Guides)
 
 ### 🌐 Frontend & Web Engineering
 | # | Guide | Lines | Size |
@@ -71,6 +71,16 @@ Every single guide includes:
 | 23 | [23_Solution_Architect_Interview_Notes.md](./23_Solution_Architect_Interview_Notes.md) | 1,569 | 131 KB |
 | 24 | [24_System_Design_Interview_Notes.md](./24_System_Design_Interview_Notes.md) | 1,610 | 100 KB |
 
+### 🎯 Forward Deployed, Leadership, Databases & Testing (added 21 Dec 2026 deep-dive completion)
+| # | Guide | Lines | Size |
+|---|---|---:|---:|
+| 25 | [25_Forward_Deployed_Engineer_Interview_Notes.md](./25_Forward_Deployed_Engineer_Interview_Notes.md) | 865 | 68 KB |
+| 26 | [26_Engineering_Manager_Leadership_Behavioral_Interview_Notes.md](./26_Engineering_Manager_Leadership_Behavioral_Interview_Notes.md) | 805 | 68 KB |
+| 27 | [27_Databases_SQL_NoSQL_Caching_Interview_Notes.md](./27_Databases_SQL_NoSQL_Caching_Interview_Notes.md) | 1,087 | 88 KB |
+| 28 | [28_Testing_API_Design_LLD_Interview_Notes.md](./28_Testing_API_Design_LLD_Interview_Notes.md) | 932 | 75 KB |
+
+> **21 Dec 2026 completion pass:** Books 25–28 close the gaps found in audit (Forward Deployed Engineer, Engineering Manager/Leadership/Behavioral, Databases/SQL/NoSQL/Caching, Testing/API Design/LLD had no dedicated book). Ten existing books (02, 08, 09, 10, 17, 18, 19, 20, 23, 24) gained a deep appendix: weak-vs-strong common mistakes, timed drills, night-before checklist, and 15 active-recall questions with hidden answers. Four matching learning guides (24–27) were added under `Learning-Notes/`.
+
 ---
 
 ## 🎓 Beginner → Advanced Learning Course Books (`Learning-Notes/`)
@@ -103,6 +113,11 @@ Start here if you want to **learn step-by-step from zero** — full index: [00_L
 | 22 | [22_System_Design_Learning_Guide.md](./Learning-Notes/22_System_Design_Learning_Guide.md) | 1,018 | 63 KB |
 | 23 | [23_DSA_Learning_Guide.md](./Learning-Notes/23_DSA_Learning_Guide.md) | 1,690 | 60 KB |
 
+| 24 | [24_Forward_Deployed_Engineer_Learning_Guide.md](./Learning-Notes/24_Forward_Deployed_Engineer_Learning_Guide.md) | 305 | 29 KB |
+| 25 | [25_Engineering_Manager_Learning_Guide.md](./Learning-Notes/25_Engineering_Manager_Learning_Guide.md) | 277 | 29 KB |
+| 26 | [26_Databases_Learning_Guide.md](./Learning-Notes/26_Databases_Learning_Guide.md) | 390 | 29 KB |
+| 27 | [27_Testing_API_LLD_Learning_Guide.md](./Learning-Notes/27_Testing_API_LLD_Learning_Guide.md) | 374 | 30 KB |
+
 ---
 
 ## 🗺️ Recommended Study Roadmap by Role
@@ -112,4 +127,6 @@ Start here if you want to **learn step-by-step from zero** — full index: [00_L
 - **Backend / Distributed Systems:** `08 Java` / `09 Python` / `07 Node.js` → `14 Enterprise Software` → `11 AWS` / `12 GCP` → `10 DevOps` → `19 DSA`
 - **Cloud / DevOps / SRE:** `10 DevOps` → `11 AWS` → `12 GCP` → `15 Cyber Security` → `14 Enterprise Software`
 - **AI / Agentic AI Engineer:** `09 Python` → `13 Agentic AI` → `11 AWS` / `12 GCP` → `15 Cyber Security`
-- **Engineering Manager / Tech Lead / PM:** `16 Project Management` → `14 Enterprise Software` → `15 Cyber Security` → `10 DevOps` → `13 Agentic AI`
+- **Engineering Manager / Tech Lead / PM:** `26 EM Leadership Behavioral` → `16 Project Management` → `14 Enterprise Software` → `24 System Design` → `13 Agentic AI`
+- **Forward Deployed Engineer:** `25 FDE` → `13 Agentic AI` → `27 Databases` → `28 Testing/API/LLD` → `24 System Design`
+- **Backend / Data depth:** `27 Databases` → `28 Testing/API/LLD` → `07 Node.js` / `08 Java` → `19 DSA`

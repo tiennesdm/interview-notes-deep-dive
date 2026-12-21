@@ -1567,3 +1567,104 @@ Prepare **5 crisp stories** mapped to the classic SA behavioral prompts. Add **"
 > **Final Reminder:**
 >
 > *Every great Solution Architect leaves an interview making the interviewers think: "I could put this person in front of our CTO, our biggest enterprise customer, and our toughest Staff Engineer tomorrow—and they would bring clarity to all three rooms."*
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: flashcards, checklists, and case studies already exist above; a weak-vs-strong common-mistakes table was missing. This appendix adds that plus timed drills, tick-box revision, and hidden-answer recall. Keep every personal claim truthful: use placeholders for metrics you cannot verify, and never claim hands-on experience you do not have.
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak move | Strong move | Why it matters |
+|---|---|---|---|
+| 1 | Drawing boxes before asking about business goals. | Start with outcomes, constraints, budget, timeline, and success metrics. | Architecture serves business decisions. |
+| 2 | Microservices by default for every problem. | Match granularity to team size, domain boundaries, and scaling needs; modular monolith is a valid answer. | Premature distribution creates distributed pain. |
+| 3 | No numbers: "it will scale." | Quantify users, QPS, data volume, latency targets, availability, cost envelope. | Unquantified designs cannot be judged. |
+| 4 | Ignoring cost until the end. | Estimate run cost per option; present TCO and cost drivers early. | Executives decide on cost and risk. |
+| 5 | Security as a final slide. | Threat model, identity, encryption, audit, compliance woven through design. | Retrofitted security fails audits. |
+| 6 | Single-vendor lock-in without discussion. | Name lock-in points, exit strategy, and where portability is worth paying for. | Shows commercial maturity. |
+| 7 | No migration/rollout plan. | Phased migration, strangler pattern, dual-run, rollback criteria. | Most architectures fail in transition, not design. |
+| 8 | Hand-waving failure modes. | State what breaks first, blast radius, RPO/RTO, degraded-mode behaviour. | Reliability reasoning is the job. |
+| 9 | Presenting one option as inevitable. | Two or three options with trade-offs and a recommendation. | Stakeholders trust visible reasoning. |
+| 10 | Overclaiming personal experience. | Separate "I led", "I built", "I studied"; use honest placeholders for metrics. | Credibility, once lost, ends the interview. |
+
+### Timed Practice Drills
+
+**Drill 1 — Discovery sprint (12 minutes).** Given a vague brief ("modernize our platform"), list discovery questions grouped by business, users, data, constraints, risk. *Pass:* at least three quantified NFR questions and one cost/timeline question.
+
+**Drill 2 — Options paper talk (15 minutes).** Present monolith vs microservices vs serverless for a mid-size product with trade-offs and recommendation. *Pass:* team size and domain maturity drive the choice; cost and operability compared.
+
+**Drill 3 — Migration plan (15 minutes).** Move a legacy monolith to cloud in phases. *Pass:* strangler approach, data migration strategy, rollback triggers, dual-run cost named.
+
+**Drill 4 — Failure-mode review (12 minutes).** Take your own design; break it: AZ loss, database failure, third-party outage. *Pass:* blast radius and degraded behaviour for each, RPO/RTO stated.
+
+**Drill 5 — Executive summary (8 minutes).** Explain a technical architecture to a non-technical CFO. *Pass:* outcome first, cost and risk quantified, jargon translated, clear decision asked.
+
+### Night-Before Revision Checklist
+
+- [ ] I start every design with business outcome and constraints.
+- [ ] I quantify NFRs: scale, latency, availability, RPO/RTO, cost.
+- [ ] I present options with trade-offs, then recommend.
+- [ ] I weave security and compliance through, not after.
+- [ ] I have a migration and rollback story for legacy systems.
+- [ ] I name failure modes and blast radius unprompted.
+- [ ] I estimate TCO and name cost drivers.
+- [ ] I separate hands-on experience from studied knowledge honestly.
+- [ ] I can explain one past architecture decision and its outcome.
+- [ ] I prepare questions about team, budget, and decision process.
+
+### Active Recall Questions
+
+1. First five discovery questions for any architecture?
+<details><summary>Answer</summary>Outcome, users/scale, constraints (time/budget/compliance), existing systems, success metrics.</details>
+
+2. When is a modular monolith the right answer?
+<details><summary>Answer</summary>Small/medium team, evolving domain, modest scale — with clean module boundaries for later extraction.</details>
+
+3. RPO vs RTO?
+<details><summary>Answer</summary>RPO: acceptable data loss window. RTO: acceptable downtime to restore service.</details>
+
+4. Strangler pattern in one line?
+<details><summary>Answer</summary>Route slices of traffic to the new system incrementally until the legacy can retire.</details>
+
+5. How do you present cost honestly?
+<details><summary>Answer</summary>Run-cost estimate with drivers, assumptions stated, plus migration and dual-run costs.</details>
+
+6. Lock-in: when acceptable?
+<details><summary>Answer</summary>When managed-service value outweighs exit cost, with eyes open and data portability preserved.</details>
+
+7. Availability math: 99.9% means?
+<details><summary>Answer</summary>About 43 minutes downtime per month; design and budget must match that.</details>
+
+8. Architecture decision records purpose?
+<details><summary>Answer</summary>Capture context, options, decision, consequences — so future teams know why.</details>
+
+9. Data residency/compliance impact?
+<details><summary>Answer</summary>Constrains region, vendors, encryption, audit, and support access; discover early.</details>
+
+10. Build vs buy framing?
+<details><summary>Answer</summary>Differentiation, TCO, time-to-market, operational burden, exit cost.</details>
+
+11. How do you handle an unrealistic deadline?
+<details><summary>Answer</summary>Scope phases, name risks explicitly, protect the critical path, document accepted debt.</details>
+
+12. Observability in architecture?
+<details><summary>Answer</summary>Logs, metrics, traces, SLOs designed in — not bolted on after incidents.</details>
+
+13. Integration patterns to name?
+<details><summary>Answer</summary>API, events, batch/ETL, webhooks — with idempotency and retry semantics.</details>
+
+14. What makes an architecture review fail?
+<details><summary>Answer</summary>No quantified requirements, no options, no failure or cost analysis.</details>
+
+15. Closing question for the panel?
+<details><summary>Answer</summary>Ask about their hardest current constraint — budget, legacy, team, or compliance.</details>
+
+### Worked Example & Self-Scoring
+
+**Worked example — "Should we rebuild our monolith as microservices?"** Weak path: yes, microservices are modern; draw twelve services. Strong path: ask what pain is actually being solved — deploy coupling, scaling one hot module, team contention, or a vendor deadline — because each pain has a cheaper cure than a rewrite. Quantify: team size, release frequency, traffic shape, current incident causes, budget and timeline. Present options honestly: modular monolith with enforced boundaries (weeks, low risk), strangler extraction of the one hot or independently-scaling module (months, medium risk), full microservices (longest, highest operational cost, needs platform maturity). Attach rough TCO and migration risk to each, recommend the smallest step that solves the named pain, and define the trigger that would justify the next step. This is the architect's real product: decision quality under constraints, communicated so non-engineers can act on it. The same structure handles cloud migration, build-versus-buy, and database replacement. Practise the options-with-trade-offs format until it is your reflex, and keep personal claims precise — "I led a team of 12" where true, placeholders where a metric is unverified, and a clear line between systems you built and systems you have studied. Panels forgive gaps; they do not forgive discovered exaggeration.
+
+**Self-scoring rubric (score each drill 0–2).** Business outcome and constraints first; quantified NFRs and cost; options with trade-offs before recommendation; migration, failure, and security covered; honest experience claims. Totals: 8–10 interview-ready, 5–7 repeat tomorrow timed, below 5 re-read the relevant case study then retry. Keep a dated score table. Final evening: rehearse your executive-summary drill once, prepare questions for the panel, then stop and sleep.
+
+**Final ten-minute routine.** Close the book. Say the five drill titles aloud and, for each, one sentence on what a passing attempt looks like. Then answer three recall questions chosen at random, speaking full sentences as if to an interviewer, and check the hidden answers only afterwards. Write down the single weakest topic you noticed and make it tomorrow's first drill — one named weakness, not a vague feeling. Prepare your opening self-introduction in two versions, sixty seconds and three minutes, using only facts you can defend under follow-up questions. Lay out practicalities: link, charger, water, notebook. Then stop. The last hour before sleep consolidates memory better than one more anxious re-read, and a rested candidate who reasons calmly outperforms an exhausted candidate who memorized one extra fact. Trust the score table: it shows what is ready and what is next, which is exactly the information anxiety tries to hide.

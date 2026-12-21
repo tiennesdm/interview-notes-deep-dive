@@ -1608,3 +1608,104 @@ Most real-world "my DB is slow" bottlenecks in interviews boil down to one of th
 ---
 
 *End of System Design Interview Bible (HLD + LLD).*
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: flashcards and a final sanity checklist already exist above; a weak-vs-strong common-mistakes table was missing. This appendix adds that plus timed drills, tick-box revision, and hidden-answer recall.
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak move | Strong move | Why it matters |
+|---|---|---|---|
+| 1 | Drawing architecture before clarifying requirements. | Clarify functional scope, scale, latency, consistency needs first. | Wrong requirements, perfect design, failed interview. |
+| 2 | No capacity estimation. | DAU → QPS → peak → storage → bandwidth, stated aloud with round numbers. | Sizing drives every later choice. |
+| 3 | "Use NoSQL, it scales." | Choose storage by access patterns, consistency, and query shape. | Technology name-dropping without reasoning scores zero. |
+| 4 | Cache added with no invalidation story. | TTL, write strategy, stampede/penetration/avalanche handling. | Cache bugs are production incidents. |
+| 5 | Retries without idempotency or jitter. | Idempotency keys, exponential backoff with jitter, circuit breakers, DLQs. | Naive retries cause retry storms and double charges. |
+| 6 | Single database, no failure discussion. | Replication, failover, backups, hot-partition and bottleneck analysis. | Reliability is half the grade. |
+| 7 | Offset pagination on huge feeds. | Cursor pagination for large/live datasets; offset only for small static tables. | Deep offset scans collapse at scale. |
+| 8 | Strong consistency everywhere "to be safe." | Consistency per use case: money/auth strong, feeds/likes eventual. | Over-consistency costs availability and latency. |
+| 9 | Ignoring hot keys / celebrity problem. | Name the hot partition, mitigation: caching, splitting, fanout-on-read hybrid. | Interviewers always probe the bottleneck. |
+| 10 | Ending without trade-offs or evolution. | Reserve minutes for bottlenecks, monitoring, v2 scaling path. | Shows staff-level thinking. |
+
+### Timed Practice Drills
+
+**Drill 1 — Estimation sprint (10 minutes).** For a photo app: DAU, uploads/day, storage/year, read QPS, cache RAM. *Pass:* arithmetic aloud, round numbers, peak factor applied, sanity check at end.
+
+**Drill 2 — URL shortener (25 minutes).** Full design: API, ID generation, storage, redirect path, analytics. *Pass:* collision strategy, cache on hot links, abuse/rate limiting named.
+
+**Drill 3 — News feed (30 minutes).** Fanout push vs pull, celebrity handling, ranking hook, pagination. *Pass:* hybrid fanout justified, cursor pagination, consistency choice stated.
+
+**Drill 4 — Rate limiter (20 minutes).** Token bucket, distributed counters, race conditions. *Pass:* algorithm choice compared, Redis/Lua atomicity or equivalent, failure mode (fail open vs closed) decided.
+
+**Drill 5 — Break your design (15 minutes).** Take Drill 2 or 3; interviewer kills the cache, then a region. *Pass:* degraded behaviour, stampede protection, RPO/RTO, monitoring signals named calmly.
+
+### Night-Before Revision Checklist
+
+- [ ] I clarify requirements and scale before drawing.
+- [ ] I estimate QPS, storage, bandwidth, cache size aloud.
+- [ ] I choose databases by access pattern, not fashion.
+- [ ] I cover caching: strategy, invalidation, stampede protection.
+- [ ] I design idempotent APIs with safe retries.
+- [ ] I name the bottleneck/hot key before being asked.
+- [ ] I discuss replication, failover, and backups.
+- [ ] I pick consistency per use case and defend it.
+- [ ] I use cursor pagination for large/live lists.
+- [ ] I reserve closing minutes for trade-offs and v2.
+
+### Active Recall Questions
+
+1. Cache stampede fix?
+<details><summary>Answer</summary>Request coalescing/locking, TTL jitter, stale-while-revalidate, pre-warming hot keys.</details>
+
+2. Idempotency key flow?
+<details><summary>Answer</summary>Client sends unique key; server stores result by key and replays it on retry instead of re-executing.</details>
+
+3. Push vs pull fanout?
+<details><summary>Answer</summary>Push precomputes feeds (fast reads, expensive celebrity writes); pull computes on read; hybrid is common.</details>
+
+4. Consistent hashing purpose?
+<details><summary>Answer</summary>Minimal key movement when nodes join/leave, smoothing rebalancing.</details>
+
+5. CAP in practical terms?
+<details><summary>Answer</summary>During a partition choose consistency or availability per use case; latency trade-offs exist even without partitions.</details>
+
+6. Cursor vs offset pagination?
+<details><summary>Answer</summary>Cursor is stable and O(page) on live data; offset degrades and shifts under inserts.</details>
+
+7. Read replica lag problem?
+<details><summary>Answer</summary>Read-your-writes violations; mitigate with primary reads for critical paths or session stickiness.</details>
+
+8. Queue vs stream choice?
+<details><summary>Answer</summary>Queue for task distribution with ack/retry; stream/log for replay, ordering, multiple consumers.</details>
+
+9. Hot partition mitigations?
+<details><summary>Answer</summary>Key splitting/salting, caching, write coalescing, moving hot entities to dedicated capacity.</details>
+
+10. Circuit breaker states?
+<details><summary>Answer</summary>Closed (normal), open (fail fast), half-open (probe recovery).</details>
+
+11. CDN cache what, not what?
+<details><summary>Answer</summary>Static and cacheable public content; private/dynamic responses need care with headers and keys.</details>
+
+12. Database sharding key criteria?
+<details><summary>Answer</summary>High cardinality, even distribution, matches dominant query pattern, avoids cross-shard joins.</details>
+
+13. Exactly-once delivery reality?
+<details><summary>Answer</summary>At-least-once plus idempotent consumers is the practical equivalent.</details>
+
+14. Load balancer health checks why?
+<details><summary>Answer</summary>Route only to healthy instances; shallow vs deep checks trade speed against false positives.</details>
+
+15. First bottleneck question to ask yourself?
+<details><summary>Answer</summary>Which single component saturates first at 10x traffic, and what is the mitigation?</details>
+
+### Worked Example & Self-Scoring
+
+**Worked example — the first ten minutes of a feed design.** Weak path: draw load balancer, servers, database, cache — the same diagram for every problem. Strong path: clarify first. Who posts, who reads, read-to-write ratio, follower distribution, freshness expectation, media handling, ranking scope. Estimate: daily actives to read QPS, posts per day to write QPS, storage per year, peak factor. Only then choose: hybrid fanout because celebrity writes would explode push, cursor pagination because the feed is live, eventual consistency because a like appearing seconds late is acceptable while a lost post is not. Name the bottleneck before the interviewer does — hot celebrity keys, feed cache memory, ranking compute — with one mitigation each. Reserve the closing minutes for failure modes, monitoring, and how the design evolves at ten times the traffic. This order — requirements, numbers, choices tied to numbers, bottleneck, trade-offs — is what separates a memorized diagram from engineering judgement. Practise estimation arithmetic until it is boring; candidates lose more points to freezing on numbers than to any missing technology. And when you do not know a component deeply, say what property you need from it — "a store with atomic counters and TTL" — and reason from properties; that honesty reads as seniority, while bluffed product details collapse under one follow-up.
+
+**Self-scoring rubric (score each drill 0–2).** Requirements clarified before drawing; estimation aloud with peak factor; storage and consistency choices tied to access patterns; bottleneck and failure modes unprompted; trade-offs and v2 in closing minutes. Totals: 8–10 interview-ready, 5–7 repeat tomorrow timed, below 5 re-read the relevant case study then retry closed-book. Keep a dated score table by system type. Final evening: one estimation sprint, review the checklist, then stop and sleep.
+
+**Final ten-minute routine.** Close the book. Say the five drill titles aloud and, for each, one sentence on what a passing attempt looks like. Then answer three recall questions chosen at random, speaking full sentences as if to an interviewer, and check the hidden answers only afterwards. Write down the single weakest topic you noticed and make it tomorrow's first drill — one named weakness, not a vague feeling. Prepare your opening self-introduction in two versions, sixty seconds and three minutes, using only facts you can defend under follow-up questions. Lay out practicalities: link, charger, water, notebook. Then stop. The last hour before sleep consolidates memory better than one more anxious re-read, and a rested candidate who reasons calmly outperforms an exhausted candidate who memorized one extra fact. Trust the score table: it shows what is ready and what is next, which is exactly the information anxiety tries to hide.

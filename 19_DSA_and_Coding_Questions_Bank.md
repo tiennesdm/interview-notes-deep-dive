@@ -2364,3 +2364,104 @@ Use these exact scripts naturally—don't memorize them robotically; internalize
 | 18 | Burst/cut/merge adjacent items where order changes neighbors | Interval DP (pick **last** item `k` in `(l, r)`) | $O(N^3)$ / $O(N^2)$ |
 | 19 | Two-sided neighbor constraints (ratings, candy) | Two-Pass Greedy (L→R, then R→L with `max`) | $O(N)$ / $O(N)$ |
 | 20 | Find unique element when others appear 2x / 3x | XOR cancellation / bit-count mod 3 | $O(N)$ / $O(1)$ |
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: an edge-cases checklist and pattern flashcards already exist above; a weak-vs-strong common-mistakes table was missing. This appendix adds that plus timed drills, tick-box revision, and hidden-answer recall.
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak move | Strong move | Why it matters |
+|---|---|---|---|
+| 1 | Coding immediately in silence. | Restate problem, clarify constraints, give examples, then plan aloud. | Interviewers grade communication and problem framing. |
+| 2 | Jumping to optimal solution with no baseline. | State brute force and its complexity, then optimize with a named insight. | Shows reasoning path even if optimal is missed. |
+| 3 | No complexity analysis until asked. | State time/space for every approach, including recursion stack. | Expected unprompted at senior level. |
+| 4 | Ignoring edge cases: empty, single, duplicates, overflow. | List edge cases before coding; test them after. | Most live-coding failures are edge cases. |
+| 5 | Off-by-one in binary search / sliding window. | State the invariant and loop condition precisely; use a fixed template. | Invariants prevent boundary bugs. |
+| 6 | Mutating input without asking. | Ask or copy; note the trade-off explicitly. | Surprise mutation is a real production bug. |
+| 7 | Choosing a data structure by habit. | Justify by operations needed: lookup, order, priority, frequency. | Structure choice is the core skill being tested. |
+| 8 | Debugging by staring and random edits. | Trace a small example by hand, state expected vs actual at each step. | Systematic debugging is scored. |
+| 9 | Giving up silently when stuck. | Narrate partial progress, ask for a hint gracefully, pivot to brute force that works. | A working suboptimal solution beats blank optimal. |
+| 10 | Declaring done without testing. | Run mental tests: normal, edge, large; fix and re-verify. | Untested code signals carelessness. |
+
+### Timed Practice Drills
+
+**Drill 1 — Pattern recognition sprint (10 minutes).** Read eight problem statements; name pattern and complexity only, no code. *Pass:* 7/8 patterns correct (two pointers, window, BFS, DP, heap, union-find, backtracking, binary search).
+
+**Drill 2 — Two-sum family (15 minutes).** Solve two-sum, then three-sum follow-up aloud. *Pass:* hashmap reasoning, duplicate handling in three-sum, complexity stated, edge cases tested.
+
+**Drill 3 — BFS/DFS grid (20 minutes).** Number-of-islands style problem with visited strategy. *Pass:* iterative or recursive choice justified, mutation question asked, complexity in rows×cols.
+
+**Drill 4 — DP narration (20 minutes).** Coin-change style: define state, transition, base case, order, then code. *Pass:* state definition in one sentence, table dimensions explained, space optimization mentioned.
+
+**Drill 5 — Mock round (35 minutes).** One unseen medium problem, full think-aloud, tests at end, five minutes reserved for follow-up optimization. *Pass:* working solution, complexity, edge cases, and calm recovery from at least one bug.
+
+### Night-Before Revision Checklist
+
+- [ ] I can state my problem-solving framework in 30 seconds.
+- [ ] I know templates: binary search, sliding window, BFS, DFS, backtracking, DP.
+- [ ] I can justify hashmap/set/heap/stack/queue choices by operation.
+- [ ] I list edge cases before coding, every time.
+- [ ] I state time and space complexity unprompted.
+- [ ] I trace small examples by hand to debug.
+- [ ] I know when greedy works and when DP is required.
+- [ ] I can explain recursion depth and iterative alternatives.
+- [ ] I practise think-aloud, including when stuck.
+- [ ] I stop early tonight; sleep beats one more problem.
+
+### Active Recall Questions
+
+1. When does sliding window apply?
+<details><summary>Answer</summary>Contiguous subarray/substring problems where expanding/shrinking maintains a monotonic condition.</details>
+
+2. BFS vs DFS for shortest path in unweighted graph?
+<details><summary>Answer</summary>BFS, because it explores in increasing distance layers.</details>
+
+3. Hashmap average vs worst case?
+<details><summary>Answer</summary>Average O(1); worst degrades with collisions — mention hash quality and load factor.</details>
+
+4. Binary search invariant?
+<details><summary>Answer</summary>Answer always inside [lo, hi] (or chosen bounds); each step halves while preserving it.</details>
+
+5. DP state definition discipline?
+<details><summary>Answer</summary>One sentence: what dp[i] means, then transition, base case, computation order.</details>
+
+6. Heap for top-K: min or max?
+<details><summary>Answer</summary>Min-heap of size K for K largest; evict smallest when exceeding K. O(n log K).</details>
+
+7. Union-find path compression purpose?
+<details><summary>Answer</summary>Flattens trees during find, giving near-constant amortized operations with union by rank.</details>
+
+8. Backtracking pruning idea?
+<details><summary>Answer</summary>Abandon partial candidates that cannot lead to a valid solution, using constraints early.</details>
+
+9. Two pointers precondition?
+<details><summary>Answer</summary>Usually sorted data or a monotonic relationship allowing safe pointer movement.</details>
+
+10. Recursion space cost?
+<details><summary>Answer</summary>O(depth) stack frames; deep recursion risks overflow — consider iterative.</details>
+
+11. Greedy correctness burden?
+<details><summary>Answer</summary>Needs exchange/greedy-choice argument; otherwise DP is safer.</details>
+
+12. Sorting stability relevance?
+<details><summary>Answer</summary>Matters when secondary order must be preserved, e.g. multi-key sorts done in passes.</details>
+
+13. Trie vs hashmap for prefix search?
+<details><summary>Answer</summary>Trie shares prefixes and answers prefix queries; hashmap only exact keys.</details>
+
+14. Detect cycle in directed graph?
+<details><summary>Answer</summary>DFS colours (visiting/visited) or Kahn topological sort leaving nodes unprocessed.</details>
+
+15. First move when stuck in interview?
+<details><summary>Answer</summary>Restate, try a small example, state brute force, then look for repeated work to optimize.</details>
+
+### Worked Example & Self-Scoring
+
+**Worked example — from brute force to insight, narrated.** Problem: longest substring without repeating characters. Weak path: silent coding, nested loops, confusion about indices, no tests. Strong path: restate the problem, confirm character set and empty-string behaviour, then state brute force — check every substring, O(n³) naive, O(n²) with a set — so a working baseline exists in the first two minutes. Then look for repeated work: when a duplicate appears, the window's left edge only needs to jump past the previous occurrence. That insight gives sliding window with a last-seen map: right pointer expands, left pointer maintains the invariant "window contains no repeats", answer updates each step. State O(n) time and O(min(n, alphabet)) space before coding. Code it, then test aloud: empty string, all same character, all unique, duplicate at the boundary. If a bug appears, trace a three-character example by hand instead of editing randomly. This narration — clarify, baseline, insight, invariant, complexity, code, test — is the actual product being graded; the final code is only part of the evidence. Practise the narration on easy problems until it costs no attention, so on a hard problem your full mind is free for the insight itself. Interviewers consistently hire candidates whose reasoning they could follow and trust, even with a suboptimal solution, over silent candidates with a perfect one they cannot verify.
+
+**Self-scoring rubric (score each drill 0–2).** Clarification and examples first; baseline stated before optimizing; invariant and complexity unprompted; edge cases tested aloud; calm debugging by tracing, not guessing. Totals: 8–10 interview-ready, 5–7 repeat tomorrow timed, below 5 re-read the pattern section then retry closed-book. Keep a dated score table by pattern — it tells you whether your gap is windows, DP, or graphs instead of "DSA" in general. Final evening: one easy confidence problem, review templates, then stop and sleep.
+
+**Final ten-minute routine.** Close the book. Say the five drill titles aloud and, for each, one sentence on what a passing attempt looks like. Then answer three recall questions chosen at random, speaking full sentences as if to an interviewer, and check the hidden answers only afterwards. Write down the single weakest topic you noticed and make it tomorrow's first drill — one named weakness, not a vague feeling. Prepare your opening self-introduction in two versions, sixty seconds and three minutes, using only facts you can defend under follow-up questions. Lay out practicalities: link, charger, water, notebook. Then stop. The last hour before sleep consolidates memory better than one more anxious re-read, and a rested candidate who reasons calmly outperforms an exhausted candidate who memorized one extra fact. Trust the score table: it shows what is ready and what is next, which is exactly the information anxiety tries to hide.

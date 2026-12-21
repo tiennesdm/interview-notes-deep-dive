@@ -2010,3 +2010,104 @@ if [ "$CURRENT" -gt "$BASELINE" ]; then
 fi
 ```
 > **Pro tip to mention in Bar-Raiser interviews:** Combine this ratchet with an ESLint ban on new `as any` and `@ts-ignore` (requiring `@ts-expect-error -- <JIRA-123>` instead) so teams pay down debt monotonically every sprint without freezing feature delivery.
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: pitfalls, type challenges, and flashcards already exist above; timed drills and a tick-box checklist were missing. This appendix adds those plus weak-vs-strong contrasts and hidden-answer recall.
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak answer / move | Strong answer / move | Why it matters |
+|---|---|---|---|
+| 1 | Sprinkling `any` to make errors go away. | Use `unknown` at boundaries, narrow with guards, reserve `any` with a comment and a ticket. | `any` disables the safety you adopted TS for. |
+| 2 | Type assertions (`as`) instead of validation. | Validate untrusted data at runtime (schema/parser), then types follow truth. | Assertions lie; APIs change. |
+| 3 | "Interfaces and types are identical, pick either." | Explain declaration merging, unions/intersections, mapped/conditional types, and team convention. | Shows depth beyond syntax. |
+| 4 | Optional everything to avoid null errors. | Model states precisely: discriminated unions, required fields, exhaustive switches. | Optional soup pushes crashes to runtime. |
+| 5 | Enums everywhere by habit. | Compare enums vs union of literals vs const objects; know runtime cost and tree-shaking. | Modern codebases often prefer literal unions. |
+| 6 | Generics with single use / `T` meaning nothing. | Generics only where a relationship between inputs/outputs exists; name meaningfully. | Fake generics add noise, not safety. |
+| 7 | Ignoring `strict` flags in legacy code forever. | Enable strict incrementally per flag, track burn-down, protect new code first. | Migration realism is a senior signal. |
+| 8 | Typing API responses by hand, drifting from backend. | Generate/share contracts (OpenAPI/codegen/shared package) and validate at edges. | Drift is where production type bugs live. |
+| 9 | Over-engineered type gymnastics nobody can read. | Prefer readable types; advanced types only where they prevent real bugs, with tests. | Maintainability beats cleverness. |
+| 10 | "TypeScript guarantees runtime safety." | Types erase at compile time; runtime validation, tests, and error handling still required. | The single most important TS truth. |
+
+### Timed Practice Drills
+
+**Drill 1 — Narrowing sprint (10 minutes).** Given union types, write type guards and exhaustive switches for five cases. *Pass:* `never` check present, no assertions, unknown handled safely.
+
+**Drill 2 — Utility types from scratch (15 minutes).** Implement Partial, Pick, Record, and a simple ReturnType using mapped/conditional types. *Pass:* correct variance intuition stated, works on a sample interface without errors.
+
+**Drill 3 — API boundary design (15 minutes).** Type a paginated API response with runtime validation strategy. *Pass:* generics justified, error shape modelled, validation-at-edge explained.
+
+**Drill 4 — Refactor the `any` (12 minutes).** Take a described function full of `any` and assertions; redesign its types. *Pass:* unknown plus narrowing, discriminated union where states exist, no `as` remaining without justification.
+
+**Drill 5 — Config review talk-through (10 minutes).** Explain strict, noUncheckedIndexedAccess, exactOptionalPropertyTypes trade-offs for a real team. *Pass:* each flag tied to a bug class it prevents and a migration cost.
+
+### Night-Before Revision Checklist
+
+- [ ] I can explain structural typing and excess property checks.
+- [ ] I know unknown vs any vs never, with examples.
+- [ ] I can write discriminated unions with exhaustive handling.
+- [ ] I can implement core utility types from scratch.
+- [ ] I understand generics constraints and inference sites.
+- [ ] I know interface vs type alias differences that matter.
+- [ ] I can explain declaration files and module augmentation basics.
+- [ ] I validate untrusted data at runtime; types alone are not safety.
+- [ ] I can discuss strict-mode migration pragmatically.
+- [ ] I have one story where types caught (or missed) a real bug.
+
+### Active Recall Questions
+
+1. unknown vs any?
+<details><summary>Answer</summary>unknown forces narrowing before use; any disables checking entirely and infects downstream code.</details>
+
+2. What is a discriminated union?
+<details><summary>Answer</summary>Union members sharing a literal tag field, enabling narrowing and exhaustive switches.</details>
+
+3. Why does `as` not validate?
+<details><summary>Answer</summary>It is a compile-time assertion erased at runtime; the value is unchanged.</details>
+
+4. Structural vs nominal typing?
+<details><summary>Answer</summary>Compatibility by shape, not declared name; two identical shapes are interchangeable.</details>
+
+5. What does `never` represent?
+<details><summary>Answer</summary>The empty type: functions that never return, and exhaustive-check leftovers.</details>
+
+6. Interface merging vs type alias?
+<details><summary>Answer</summary>Interfaces merge declarations; aliases cannot, but aliases express unions and mapped types.</details>
+
+7. When is a generic justified?
+<details><summary>Answer</summary>When it captures a relationship between type positions that inference can use.</details>
+
+8. `keyof` and indexed access use?
+<details><summary>Answer</summary>Derive key unions and property types from existing types, keeping them in sync automatically.</details>
+
+9. Why prefer literal unions over enums sometimes?
+<details><summary>Answer</summary>No runtime object, simpler serialization, tree-shake friendly; enums help when a runtime mapping is needed.</details>
+
+10. Exact optional properties: what changes?
+<details><summary>Answer</summary>Distinguishes missing property from property explicitly set to undefined.</details>
+
+11. How do you type a function that may fail?
+<details><summary>Answer</summary>Result-style discriminated union or thrown typed errors with documented contract; pick one consistently.</details>
+
+12. Declaration file purpose?
+<details><summary>Answer</summary>Describe types for JS code/libraries without implementation.</details>
+
+13. Covariance intuition for arrays/readonly?
+<details><summary>Answer</summary>Readonly arrays are safely covariant; mutable arrays are unsoundly covariant in TS for pragmatism.</details>
+
+14. First step migrating a JS codebase?
+<details><summary>Answer</summary>allowJs, checkJs selectively, strict flags incrementally, protect new files, measure error burn-down.</details>
+
+15. Types caught nothing in prod incident — why?
+<details><summary>Answer</summary>Usually unvalidated external data, assertions, or any leaking across a boundary.</details>
+
+### Worked Example & Self-Scoring
+
+**Worked example — "The API changed a field and the app crashed despite TypeScript."** Weak path: blame the backend, add another assertion, move on. Strong path: trace where truth entered the system. The response was typed by hand and asserted with `as`, so the compiler believed a shape nobody verified at runtime. Fix the boundary: validate untrusted data with a runtime schema, derive the static type from that schema so they cannot drift, and model failure as a discriminated union the UI must handle exhaustively. Then audit other boundaries — local storage, URL params, postMessage, environment variables — because they are all untrusted input wearing typed costumes. Add a contract test or generated client so backend changes fail in CI instead of in production. This story carries the central TypeScript lesson interviewers probe: types are compile-time promises, and only runtime validation at boundaries makes them true. The same reasoning explains why `any` at a boundary infects everything downstream, why `unknown` plus narrowing is the safe default, and why exhaustive switches turn "we added a new status" from a silent bug into a compile error listing every place to update. Practise telling this story with your own real example if you have one; if not, present it as a design principle you apply, not as an incident you lived.
+
+**Self-scoring rubric (score each drill 0–2).** Correctness without assertions; narrowing and exhaustiveness used; readability of the resulting types; boundary validation mentioned; honesty about where types cannot help. Totals: 8–10 interview-ready, 5–7 repeat tomorrow timed, below 5 re-read the section then retry closed-book. Keep a dated score table to see progress. Final evening: re-run only sub-8 drills, then stop and sleep.
+
+**Final ten-minute routine.** Close the book. Say the five drill titles aloud and, for each, one sentence on what a passing attempt looks like. Then answer three recall questions chosen at random, speaking full sentences as if to an interviewer, and check the hidden answers only afterwards. Write down the single weakest topic you noticed and make it tomorrow's first drill — one named weakness, not a vague feeling. Prepare your opening self-introduction in two versions, sixty seconds and three minutes, using only facts you can defend under follow-up questions. Lay out practicalities: link, charger, water, notebook. Then stop. The last hour before sleep consolidates memory better than one more anxious re-read, and a rested candidate who reasons calmly outperforms an exhausted candidate who memorized one extra fact. Trust the score table: it shows what is ready and what is next, which is exactly the information anxiety tries to hide.

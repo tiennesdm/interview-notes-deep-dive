@@ -1767,3 +1767,102 @@ spring:
 server:
   shutdown: graceful         # Drains in-flight requests on SIGTERM
 ```
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: flashcards and production checklists already exist above. This appendix adds the missing timed drills plus a weak-vs-strong table, tick-box revision, and hidden-answer recall.
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak answer / move | Strong answer / move | Why it matters |
+|---|---|---|---|
+| 1 | "HashMap is O(1), end of story." | "Average O(1); worst case degrades with collisions, treeified bins help, and a bad hashCode can still hurt." | Interviewers probe worst cases and hash quality. |
+| 2 | Using `==` for strings/objects "because it worked." | Use `equals` for value, `==` only for identity/enums; explain interning traps. | Classic silent bug source. |
+| 3 | Catching `Exception` and logging "error occurred." | Catch specific exceptions, preserve cause, add context, decide retry vs fail fast. | Observability and correct failure semantics. |
+| 4 | Synchronizing everything to be thread-safe. | Prefer immutability, concurrent collections, atomic types; lock narrowly with a stated invariant. | Contention kills throughput; reasoning impresses. |
+| 5 | "Spring `@Transactional` works on private/self-called methods." | It is proxy-based: self-invocation and non-public methods bypass it; structure beans accordingly. | Top Spring trap question. |
+| 6 | N+1 queries discovered in production. | Fetch joins, entity graphs, batch size, DTO projections; verify with SQL logging in tests. | Most common JPA performance failure. |
+| 7 | Returning JPA entities from REST controllers. | DTOs at the boundary; entities stay inside the persistence/service layer. | Avoids lazy-loading errors, cycles, and API leakage. |
+| 8 | "GC tuning will fix our memory leak." | Heap dump, retained-size analysis, find the leak (static collections, listeners, ThreadLocal) first. | Tuning cannot fix unbounded retention. |
+| 9 | Thread pool with unbounded queue "for safety." | Bounded queue, named rejection policy, sized from workload type (CPU vs IO). | Unbounded queues hide overload until OOM. |
+| 10 | Comparing `ArrayList` vs `LinkedList` by textbook only. | Mention cache locality: ArrayList wins most real workloads, including many insertions. | Shows production judgement over memorization. |
+
+### Timed Practice Drills
+
+**Drill 1 — Collection choice sprint (10 minutes).** For eight scenarios (dedup with order, priority tasks, concurrent counters, range lookup, FIFO queue, etc.) name the collection and justify. *Pass:* 7/8 correct with complexity and one failure mode each.
+
+**Drill 2 — Concurrency bug hunt (15 minutes).** Given a described check-then-act race on a HashMap, explain the failure and rewrite with the right concurrent structure. *Pass:* you name atomicity (not just visibility), choose `computeIfAbsent`/atomic correctly, and state the invariant.
+
+**Drill 3 — Transaction trap talk-through (10 minutes).** Explain three ways `@Transactional` silently does nothing and how you test for it. *Pass:* self-invocation, checked-exception rollback rules, and proxy visibility all covered with fixes.
+
+**Drill 4 — JVM incident (15 minutes).** "p99 latency spikes every few minutes, CPU normal." Walk your diagnosis: GC logs, heap, allocation rate, pause analysis. *Pass:* ordered steps, tools named, and a hypothesis tested before tuning flags are touched.
+
+**Drill 5 — Mini design + code (30 minutes).** Design and sketch a rate limiter (token bucket) with thread safety and tests. *Pass:* clean interface, atomic refill logic, edge cases (clock, burst, per-key eviction) named, complexity stated.
+
+### Night-Before Revision Checklist
+
+- [ ] I can explain HashMap internals, resizing, and treeification.
+- [ ] I can contrast equals/hashCode contract and its failure modes.
+- [ ] I can explain volatile vs synchronized vs atomic precisely.
+- [ ] I know executor sizing for CPU-bound vs IO-bound work.
+- [ ] I can describe JVM memory areas and one GC algorithm's trade-offs.
+- [ ] I can explain Spring proxying, transactions, and self-invocation.
+- [ ] I can spot and fix N+1 and lazy-loading problems.
+- [ ] I know records, sealed types, pattern matching, virtual threads — and their limits.
+- [ ] I have one production story: leak, deadlock, or latency, with diagnosis steps.
+- [ ] I can state complexity for every collection I plan to mention.
+
+### Active Recall Questions
+
+1. What breaks if equals is overridden but hashCode is not?
+<details><summary>Answer</summary>Equal objects may land in different buckets, so HashMap/HashSet lookups fail unpredictably.</details>
+
+2. volatile vs synchronized?
+<details><summary>Answer</summary>volatile gives visibility and ordering for one variable; synchronized gives mutual exclusion plus visibility for a block/invariant.</details>
+
+3. Why can check-then-act on ConcurrentHashMap still race?
+<details><summary>Answer</summary>Individual operations are atomic, the compound sequence is not; use compute/merge style atomic methods.</details>
+
+4. When do virtual threads help, and when not?
+<details><summary>Answer</summary>Many blocking IO tasks; they do not speed CPU-bound work and pinning in synchronized blocks can limit benefit.</details>
+
+5. Why does self-invocation bypass @Transactional?
+<details><summary>Answer</summary>The proxy intercepts external calls only; `this.method()` never passes through the proxy.</details>
+
+6. Checked exceptions and rollback?
+<details><summary>Answer</summary>By default rollback is for runtime exceptions/errors; checked exceptions need explicit rollback rules.</details>
+
+7. How do you fix an N+1?
+<details><summary>Answer</summary>Fetch join/entity graph/batch fetching/DTO projection, verified by counting queries in a test.</details>
+
+8. ArrayList vs LinkedList in practice?
+<details><summary>Answer</summary>ArrayList's cache locality wins most cases; LinkedList rarely wins outside pure queue/deque patterns, where ArrayDeque is usually better.</details>
+
+9. What does a heap dump tell you that metrics cannot?
+<details><summary>Answer</summary>Which objects retain memory and the reference paths keeping them alive.</details>
+
+10. Bounded vs unbounded executor queue?
+<details><summary>Answer</summary>Bounded surfaces overload early with a rejection policy; unbounded converts overload into latency and OOM.</details>
+
+11. Records: what do they give and not give?
+<details><summary>Answer</summary>Immutable data carriers with generated equals/hashCode/toString; not a replacement for mutable entities or JPA entities.</details>
+
+12. StringBuilder vs string concatenation in loops?
+<details><summary>Answer</summary>Builder avoids quadratic copying; single-expression concatenation is optimized by the compiler/JVM.</details>
+
+13. How do you make a class immutable?
+<details><summary>Answer</summary>Final class/fields, defensive copies in and out, no setters, careful with mutable components.</details>
+
+14. Deadlock: four conditions and one prevention?
+<details><summary>Answer</summary>Mutual exclusion, hold-and-wait, no preemption, circular wait; prevent by consistent lock ordering.</details>
+
+15. First three checks for a Java service OOM?
+<details><summary>Answer</summary>Heap vs native memory, GC logs/retained growth, recent deploys and unbounded caches/queues.</details>
+
+### Worked Example & Self-Scoring
+
+**Worked example — "Our API got slow after adding a new endpoint."** Weak path: guess at GC tuning, add a cache, hope. Strong path: first reproduce with metrics — which endpoint, p50 versus p99, database time versus application time. Check query counts per request; a new endpoint that loads a collection and touches a lazy association in a loop is the classic N+1. Confirm with SQL logging in a test, fix with a fetch join or DTO projection, and add a query-count assertion so it cannot regress silently. Then check connection-pool saturation and thread-pool queue depth before touching JVM flags. This order — measure, isolate the layer, fix the cause, add a guardrail — is what interviewers are listening for. Notice that no step required exotic knowledge; the signal is disciplined sequencing and refusing to tune what you have not measured. The same sequence works for a memory leak (heap dump, retained size, reference path, fix, leak test), a deadlock (thread dump, lock ordering, fix, stress test), and a latency spike (GC logs, allocation rate, pause analysis, fix, load test). Practise narrating this loop until it is automatic, because under interview pressure you will fall back on your rehearsed sequence, not your best intentions.
+
+**Self-scoring rubric (score each drill 0–2).** Correctness: did the answer actually work, including edge cases? Reasoning aloud: could a listener follow why each choice was made? Complexity: were time, space, and contention costs stated unprompted? Failure modes: did you name what breaks first and how you would notice? Honesty: did you separate hands-on experience from studied knowledge? A total of 8–10 means interview-ready on that topic; 5–7 means drill it again tomorrow with a timer; below 5 means re-read the relevant chapter section first, then repeat the drill closed-book. Track scores in a simple table with dates — improvement you can see is motivation you can trust, and a flat score tells you exactly which chapter to revisit instead of re-reading everything. On the final evening, only re-run drills scoring below 8; protect sleep over marginal gains.

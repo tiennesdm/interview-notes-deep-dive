@@ -2009,3 +2009,104 @@ class RpcClient {
 | `Error.isError` | 24+ | Safari 18.2+, FF 138+, Chrome 134+ | Guarded fallback checking `val instanceof Error` |
 | `using` / `await using` | Flag / 24+ | Chrome 134+, FF 141+ (rolling) | Transpile via TS 5.2+ / Babel (`@babel/plugin-transform-explicit-resource-management`) |
 | `scheduler.yield()` | N/A (Browser) | Chrome 129+ | `setTimeout(r, 0)` fallback |
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: pitfalls, puzzles, and flashcards already exist above; timed drills and a tick-box checklist were missing. This appendix adds those plus weak-vs-strong contrasts and hidden-answer recall.
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak answer / move | Strong answer / move | Why it matters |
+|---|---|---|---|
+| 1 | "`var`, `let`, `const` are basically the same." | Scope, hoisting, TDZ, and reassignment vs mutation explained with an example. | Foundational; errors here fail screens. |
+| 2 | "JavaScript is single-threaded so async is fake." | Event loop, call stack, microtask vs macrotask queues, rendering steps. | The most-asked JS internals question. |
+| 3 | Using `==` casually. | `===` by default; know the coercion table well enough to predict traps. | Coercion bugs are silent and embarrassing. |
+| 4 | Losing `this` in callbacks and patching randomly. | Explain call-site binding, arrow lexical `this`, bind/call/apply deliberately. | Daily production bug source. |
+| 5 | Mutating state/props and wondering why UI is stale. | Immutable updates, reference equality reasoning, structured sharing. | Core to React and predictable code. |
+| 6 | `async/await` without error handling or cancellation. | try/catch, AbortController, timeout races, unhandled rejection hygiene. | Real apps fail at network boundaries. |
+| 7 | Sequential awaits for independent calls. | Parallelize with Promise.all/allSettled; know fail-fast vs settle semantics. | Easy latency win interviewers test for. |
+| 8 | Debounce/throttle confused or hand-waved. | Implement both, state leading/trailing behaviour and use cases. | Machine-coding staple. |
+| 9 | Deep clone via JSON everywhere. | Know what JSON drops (functions, undefined, Date, Map, cycles); use structuredClone where apt. | Data-loss bug in disguise. |
+| 10 | Memory leaks ignored: listeners, timers, closures. | Cleanup discipline, WeakMap/WeakRef awareness, detached DOM checks. | Long-lived SPAs die by leaks. |
+
+### Timed Practice Drills
+
+**Drill 1 — Output prediction set (12 minutes).** Ten snippets: hoisting, TDZ, closures in loops, microtask ordering, `this` binding. *Pass:* 8/10 with rule stated aloud for each miss.
+
+**Drill 2 — Debounce + throttle (15 minutes).** Implement both from scratch with leading/trailing options discussed. *Pass:* timer cleanup correct, `this`/args preserved, one test case each spoken.
+
+**Drill 3 — Promise utilities (20 minutes).** Implement `Promise.all` polyfill and a concurrency limiter. *Pass:* order preserved, rejection propagates, limiter never exceeds N and handles errors.
+
+**Drill 4 — Event loop narration (8 minutes).** Given mixed setTimeout/Promise/await code, narrate queue order step by step. *Pass:* microtasks drained before next macrotask, await-as-microtask explained.
+
+**Drill 5 — Closure machine round (20 minutes).** Build a memoize function with cache key strategy and a once/counter module. *Pass:* cache invalidation limits named, WeakMap option discussed, edge cases tested.
+
+### Night-Before Revision Checklist
+
+- [ ] I can explain scope, hoisting, TDZ, and closures with examples.
+- [ ] I can narrate the event loop: stack, microtasks, macrotasks, rendering.
+- [ ] I know `this` binding rules and arrow-function differences.
+- [ ] I can implement debounce, throttle, memoize, and a Promise.all polyfill.
+- [ ] I know prototype chain and class syntax as sugar over it.
+- [ ] I can contrast Map/Set/WeakMap and when each fits.
+- [ ] I handle async errors, cancellation, and parallel fetching correctly.
+- [ ] I know coercion traps and use strict equality by default.
+- [ ] I can spot leaks: listeners, timers, retained closures.
+- [ ] I have one production JS bug story with root cause and fix.
+
+### Active Recall Questions
+
+1. What is the temporal dead zone?
+<details><summary>Answer</summary>The period where let/const bindings exist but accessing them throws, before declaration executes.</details>
+
+2. Microtasks vs macrotasks order?
+<details><summary>Answer</summary>After each task, the microtask queue drains fully before the next macrotask (e.g. setTimeout) runs.</details>
+
+3. Why do closures in a `var` loop share the variable?
+<details><summary>Answer</summary>var is function-scoped: one binding shared by all iterations; let creates a per-iteration binding.</details>
+
+4. Arrow function `this`?
+<details><summary>Answer</summary>Lexically inherited from the enclosing scope; cannot be rebound with call/apply/bind.</details>
+
+5. Promise.all vs allSettled?
+<details><summary>Answer</summary>all rejects fast on first failure; allSettled waits for every outcome with status objects.</details>
+
+6. What does structuredClone handle that JSON does not?
+<details><summary>Answer</summary>Cycles, Date, Map, Set, ArrayBuffer and more; still not functions or DOM nodes.</details>
+
+7. Prototype chain lookup in one line?
+<details><summary>Answer</summary>Missing properties are searched up the chain until null; assignment creates an own property shadowing inherited ones.</details>
+
+8. Debounce vs throttle use cases?
+<details><summary>Answer</summary>Debounce waits for quiet (search input); throttle caps rate (scroll/resize handlers).</details>
+
+9. Why is `typeof null` "object"?
+<details><summary>Answer</summary>A historical bug from the first implementation, kept for compatibility.</details>
+
+10. Map vs plain object as dictionary?
+<details><summary>Answer</summary>Map: any key type, insertion order, size, no prototype pollution; object: string/symbol keys, JSON-friendly.</details>
+
+11. How do you cancel a fetch?
+<details><summary>Answer</summary>AbortController signal passed to fetch; abort on unmount/new request; handle AbortError separately.</details>
+
+12. Event delegation why?
+<details><summary>Answer</summary>One listener on a parent handles dynamic children via bubbling; less memory, simpler cleanup.</details>
+
+13. What makes a function pure, and why care?
+<details><summary>Answer</summary>Same inputs, same output, no side effects; enables memoization, testing, and safe refactoring.</details>
+
+14. `Object.freeze` limits?
+<details><summary>Answer</summary>Shallow only: nested objects remain mutable unless frozen recursively.</details>
+
+15. First checks for a janky page?
+<details><summary>Answer</summary>Long tasks on main thread, layout thrash, oversized bundles, unthrottled scroll handlers.</details>
+
+### Worked Example & Self-Scoring
+
+**Worked example — "Search results sometimes show the previous query's data."** Weak path: add a longer debounce and hope the race disappears. Strong path: name the race precisely — requests resolve out of order, and the last to arrive wins instead of the last sent. Fix it in layers: debounce to reduce request volume, AbortController to cancel superseded fetches, and a monotonically increasing request id so any stale response that still arrives is ignored. Then handle the surrounding states: keep previous results visible with a subtle loading indicator instead of flashing empty, show a real error state with retry, and announce result counts to screen readers. Test it by simulating slow-then-fast responses, not just the happy path. This one bug exercises half the JavaScript interview: closures capturing the request id, async ordering, cancellation, state modelling, and accessibility. The same layered thinking fixes double-submits (disable plus idempotency), stale closures in timers (refs or functional updates), and memory leaks (cleanup of listeners and subscriptions). When you practise, narrate the failure first, then the fix — interviewers award the diagnosis as much as the code, and a candidate who can reproduce a race on demand sounds like someone who has actually shipped and debugged real interfaces.
+
+**Self-scoring rubric (score each drill 0–2).** Correctness including edge cases; rule stated aloud for every prediction; complexity and memory considered; failure modes named (races, leaks, stale closures); cleanup and accessibility not forgotten. Totals: 8–10 interview-ready, 5–7 repeat tomorrow timed, below 5 re-read the chapter section then retry closed-book. Keep a dated score table; output-prediction accuracy climbing from 5/10 to 9/10 is the clearest proof the drills are working. Final evening: re-run only sub-8 drills, then stop and sleep.
+
+**Final ten-minute routine.** Close the book. Say the five drill titles aloud and, for each, one sentence on what a passing attempt looks like. Then answer three recall questions chosen at random, speaking full sentences as if to an interviewer, and check the hidden answers only afterwards. Write down the single weakest topic you noticed and make it tomorrow's first drill — one named weakness, not a vague feeling. Prepare your opening self-introduction in two versions, sixty seconds and three minutes, using only facts you can defend under follow-up questions. Lay out practicalities: link, charger, water, notebook. Then stop. The last hour before sleep consolidates memory better than one more anxious re-read, and a rested candidate who reasons calmly outperforms an exhausted candidate who memorized one extra fact. Trust the score table: it shows what is ready and what is next, which is exactly the information anxiety tries to hide.

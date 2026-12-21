@@ -1831,3 +1831,96 @@ export function ListingFilterBadge({
 3. Draw the **`children` composition** arrow diagram keeping a heavy Server Component out of a `"use client"` bundle.
 4. Name the 4 mandatory checks inside every Server Action: **Authenticate → Validate → Authorize → Invalidate (`updateTag`)**.
 5. Explain why `notFound()` inside `<Suspense>` can return HTTP **200**, and how to fix it cleanly.
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: rapid-fire flashcards and production checklists already exist above. This appendix adds the missing piece — timed drills — and turns revision into a weak-vs-strong table, a tick-box list, and hidden-answer recall, without repeating the flashcards.
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak answer / move | Strong answer / move | Why it matters |
+|---|---|---|---|
+| 1 | "Next.js caches fetch forever by default." | "That was pre-15. Now fetch and GET handlers are uncached by default; caching is explicit with cache directives, life, and tags." | Shows version awareness; stale caching claims are an instant seniority red flag. |
+| 2 | Putting `"use client"` on the root layout so hooks work everywhere. | Push the client boundary to interactive leaves; pass server-rendered children through. | Keeps the client bundle small and preserves server rendering benefits. |
+| 3 | Treating Server Actions as private functions needing no auth. | Every Server Action is a public POST endpoint: authenticate, validate, authorize ownership, then invalidate. | Prevents broken-access-control vulnerabilities. |
+| 4 | Fetching in `useEffect` for first paint data. | Fetch in a Server Component, stream with Suspense, use client fetching only for truly client-side state. | Faster LCP, less waterfall, better SEO. |
+| 5 | "Middleware secures my routes." | Middleware/proxy does optimistic redirects only; real authorization lives in a server-only data access layer. | Layouts and middleware do not re-run or verify deeply enough. |
+| 6 | Caching user-specific data in a shared cache. | Separate shared catalog data from per-user data; never read cookies/headers inside a shared cached scope. | Prevents cross-tenant data leakage, the worst Next.js production bug. |
+| 7 | Calling `notFound()` deep inside Suspense and expecting a 404. | Check existence/auth before streaming begins so the status code is still controllable. | Streamed responses may already have sent HTTP 200. |
+| 8 | Revalidating everything after every mutation. | Invalidate by tag/path precisely; distinguish read-your-writes invalidation from background stale-while-revalidate. | Blanket invalidation destroys cache hit rate and origin capacity. |
+| 9 | Importing a Server Component into a Client Component file. | Compose: render the server part in a parent and pass it as `children`/props. | Direct import drags server code into the client graph or errors. |
+| 10 | Optimizing images/fonts after launch "if slow." | Use built-in image/font optimization, bundle analysis, and route-level loading states from day one. | Core Web Vitals are ranking and conversion factors, not polish. |
+
+### Timed Practice Drills
+
+**Drill 1 — Cache decision sprint (10 minutes).** Given five data types (public catalog, user dashboard, pricing, session, search results), state for each: where it renders, whether it is cached, cache lifetime, and invalidation trigger. *Pass:* all five decided with a reason tied to freshness and sharing, and no user data in a shared cache.
+
+**Drill 2 — Server Action hardening (15 minutes).** Write a "delete invoice" Server Action from memory including authentication, input validation, ownership authorization, and tag invalidation. *Pass:* all four checks present in order, error shape returned instead of throwing raw exceptions, and you can explain why the action is a public endpoint.
+
+**Drill 3 — Boundary refactor (15 minutes).** Take a page described as one big client component with data fetching, charts, and a filter. Sketch the server/client split on paper. *Pass:* data fetching and static shell on the server, only filter/chart leaves on the client, composition via children, and a named Suspense boundary with a meaningful fallback.
+
+**Drill 4 — Streaming status-code trap (10 minutes).** Explain aloud why a missing product page returns 200, then give two fixes. *Pass:* you mention headers already flushed by streaming, checking existence before Suspense, and when a soft-404 is acceptable versus not.
+
+**Drill 5 — Mock whiteboard (25 minutes).** Design a multi-tenant SaaS dashboard: routing, tenancy isolation, caching, mutations, image handling, and deployment. Talk continuously; reserve the last five minutes for failure modes. *Pass:* tenant isolation named at data layer, cache keys include tenant, one trade-off stated explicitly, and observability mentioned unprompted.
+
+### Night-Before Revision Checklist
+
+- [ ] I can explain the caching shift across Next.js generations in 60 seconds.
+- [ ] I can draw server/client composition with `children` without hesitation.
+- [ ] I can list the four Server Action checks in order.
+- [ ] I know when to use a Route Handler versus a Server Action.
+- [ ] I can explain streaming, Suspense fallbacks, and the soft-404 trap.
+- [ ] I can separate shared cacheable data from per-user dynamic data.
+- [ ] I know tag/path invalidation and read-your-writes semantics.
+- [ ] I can describe middleware/proxy limits honestly.
+- [ ] I have one production story: a cache, bundle, or LCP problem and its fix.
+- [ ] I have two questions ready about the team's version, caching, and deployment.
+
+### Active Recall Questions
+
+1. Why did default fetch caching change, and what replaced it?
+<details><summary>Answer</summary>Implicit caching caused stale-data surprises. Modern Next.js is uncached by default and caching is explicit, with lifetime and tags, so freshness is a deliberate decision.</details>
+
+2. Where should `"use client"` go, and why?
+<details><summary>Answer</summary>On interactive leaf components, to keep the client bundle and hydration cost minimal while the rest stays server-rendered.</details>
+
+3. How do you render server UI inside a client shell?
+<details><summary>Answer</summary>Render it in a server parent and pass it as children or props; do not import the Server Component into the client file.</details>
+
+4. What four checks belong in every Server Action?
+<details><summary>Answer</summary>Authenticate, validate input, authorize ownership/permission, and invalidate affected cache tags or paths.</details>
+
+5. Server Action or Route Handler for a third-party webhook?
+<details><summary>Answer</summary>Route Handler: webhooks need raw HTTP control, signature verification, and explicit status codes.</details>
+
+6. What does Suspense streaming buy you, and what does it cost?
+<details><summary>Answer</summary>Faster first paint and progressive rendering; cost is status-code and error handling complexity once headers are flushed.</details>
+
+7. How do you prevent cross-tenant cache leakage?
+<details><summary>Answer</summary>Never cache per-user/tenant data in shared scopes; include tenant in keys where caching is safe; keep authorization in the data layer.</details>
+
+8. What is the difference between read-your-writes invalidation and background revalidation?
+<details><summary>Answer</summary>Read-your-writes forces fresh data for the mutating user immediately; background revalidation serves stale briefly while refreshing for everyone.</details>
+
+9. Why is middleware not authorization?
+<details><summary>Answer</summary>It runs at the edge with limited data access and optimistic checks; deep authorization needs the data layer and full session/ownership checks.</details>
+
+10. How do you debug a bloated client bundle?
+<details><summary>Answer</summary>Bundle analyzer, find client boundaries pulled too high, heavy dependencies imported into client files, and move work server-side or lazy-load.</details>
+
+11. When is client-side fetching still correct?
+<details><summary>Answer</summary>Highly interactive, user-driven, or real-time data where server rendering adds no benefit, e.g. live search suggestions.</details>
+
+12. What makes a good loading fallback?
+<details><summary>Answer</summary>A skeleton matching final layout dimensions to avoid layout shift, shown only for the slow segment, not the whole page.</details>
+
+13. How do you handle a form mutation with pending and error states?
+<details><summary>Answer</summary>Server Action with an action-state hook, pending UI, field-level errors returned as state, and optimistic update where safe.</details>
+
+14. What is request-scoped memoization for?
+<details><summary>Answer</summary>Deduplicating identical reads within one render/request; it is not a cross-request cache.</details>
+
+15. Name your first three checks when LCP regresses after a release.
+<details><summary>Answer</summary>Hero image/font loading, a client boundary that moved up, and a new blocking data waterfall or cache invalidation change.</details>

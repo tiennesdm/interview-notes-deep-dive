@@ -1,4 +1,4 @@
-# 🎓 Complete Beginner → Advanced Learning Roadmap (18 Hands-On Course Books)
+# 🎓 Complete Beginner → Advanced Learning Roadmap (27 Hands-On Course Books)
 
 Welcome to the **`Learning-Notes/`** curriculum — step-by-step **tutorial-style course books** written for *actually learning and building* from absolute zero to advanced mastery. (Once you finish a course book, jump straight to the matching **Interview Bible** in the parent folder!)
 
@@ -13,7 +13,7 @@ Every course book follows the same proven 7-module structure:
 
 ---
 
-## 📚 Full Course Catalog (18 Books)
+## 📚 Full Course Catalog (27 Books)
 
 ### 🌐 Frontend & Web Track
 1. [01_HTML_Learning_Guide.md](./01_HTML_Learning_Guide.md) — Semantic HTML5, forms, accessibility, `<dialog>`/Popover, SEO
@@ -46,7 +46,10 @@ Every course book follows the same proven 7-module structure:
 20. [20_Deep_Learning_Learning_Guide.md](./20_Deep_Learning_Learning_Guide.md) — PyTorch, autograd, CNN/ResNet, Mini-Transformer, LoRA/QLoRA, DDP & vLLM
 21. [21_Solution_Architect_Learning_Guide.md](./21_Solution_Architect_Learning_Guide.md) — C4/ADRs, capacity math, HA/DR, cloud, Zero Trust, FinOps & RFP/POC mastery
 22. [22_System_Design_Learning_Guide.md](./22_System_Design_Learning_Guide.md) — DNS/LB/caching, sharding, queues, CAP/Raft, Saga/Outbox, guided HLD labs
-23. [23_DSA_Learning_Guide.md](./23_DSA_Learning_Guide.md) — Big-O, recursion, hash maps, lists, trees, heaps, tries, graphs, backtracking & DP from scratch
+T. [24_Forward_Deployed_Engineer_Learning_Guide.md](./24_Forward_Deployed_Engineer_Learning_Guide.md) — Discovery, decomposition, POC-to-production, customer simulation, deployment stories
+25. [25_Engineering_Manager_Learning_Guide.md](./25_Engineering_Manager_Learning_Guide.md) — 1:1s, feedback, hiring, prioritization, DORA/OKRs, STAR stories
+26. [26_Databases_Learning_Guide.md](./26_Databases_Learning_Guide.md) — SQL, indexes, transactions/MVCC, PostgreSQL, MongoDB, Redis, Kafka basics
+27. [27_Testing_API_LLD_Learning_Guide.md](./27_Testing_API_LLD_Learning_Guide.md) — Testing pyramid, Jest/RTL/Playwright, REST/GraphQL design, SOLID, patterns, LLD cases
 
 ---
 

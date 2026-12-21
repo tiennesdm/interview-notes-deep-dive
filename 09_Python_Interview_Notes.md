@@ -1848,3 +1848,102 @@ def welcome_user(sender: EmailSender, email: str) -> None:
     sender.send(email, "Welcome", "Your account is ready.")
 ```
 *Works with any class (SES, SendGrid, fake test double) implementing `send(...)`—no base-class coupling, full static type checking via `pyright`/`mypy`.*
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: flashcards and cheat sheets already exist above; the missing piece was a tick-box revision checklist. This appendix adds that plus timed drills, weak-vs-strong contrasts, and hidden-answer recall.
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak answer / move | Strong answer / move | Why it matters |
+|---|---|---|---|
+| 1 | Mutable default argument `def f(x=[])`. | Default to `None`, create inside; explain the shared-state bug. | The most famous Python trap; must be instant. |
+| 2 | "The GIL means Python has no concurrency." | GIL limits CPU parallelism in threads; asyncio/multiprocessing/native extensions each solve different cases. | Nuance separates senior answers. |
+| 3 | Bare `except:` swallowing everything. | Catch specific exceptions, chain causes, never swallow KeyboardInterrupt/SystemExit. | Silent failures destroy debuggability. |
+| 4 | Building strings/lists with `+=` in big loops. | Join/comprehensions/generators; state complexity. | Quadratic behaviour hides in innocent code. |
+| 5 | Using `is` to compare values. | `is` for identity/None, `==` for equality; explain interning accidents. | Works in tests, fails in production. |
+| 6 | Loading a whole file/dataset into memory. | Stream with generators/iterators; chunk processing; measure memory. | Real data is bigger than test data. |
+| 7 | "Type hints slow Python down / are decoration." | Hints are runtime-cheap, power static checks, IDEs, and API contracts (e.g. validation layers). | Modern Python teams expect typing. |
+| 8 | Global mutable state for configuration/cache. | Explicit dependency passing, bounded caches with eviction, settings objects. | Testability and leak prevention. |
+| 9 | Mocking everything in tests. | Test behaviour at boundaries; few, meaningful mocks; one integration test per critical path. | Over-mocked suites pass while production breaks. |
+| 10 | Premature micro-optimization without profiling. | Profile first (cProfile/py-spy style), fix the hot path, re-measure. | Guessing wastes time and adds complexity. |
+
+### Timed Practice Drills
+
+**Drill 1 — Output prediction (10 minutes).** Predict results for closures in loops, mutable defaults, late binding, and copy vs deepcopy snippets. *Pass:* 8/10 correct with the underlying rule stated, not just the answer.
+
+**Drill 2 — Generator refactor (15 minutes).** Convert a memory-heavy log-processing function into a streaming generator pipeline. *Pass:* constant memory explained, laziness preserved, and you name when materializing a list is actually correct.
+
+**Drill 3 — Async debugging (15 minutes).** Explain why an async endpoint is slow despite `async def`: blocking call inside, missing await, unbounded task creation. *Pass:* all three causes, plus semaphore/backpressure fix and timeout handling.
+
+**Drill 4 — Data-structure choice (10 minutes).** Eight scenarios: counting, membership, ordered dedup, priority, sliding window. *Pass:* correct structure, complexity, and one stdlib module named per scenario.
+
+**Drill 5 — Mini build (30 minutes).** Implement an LRU cache with TTL and tests, talking aloud. *Pass:* O(1) get/put reasoning, expiry strategy stated, edge cases (update existing key, capacity 0/1) tested.
+
+### Night-Before Revision Checklist
+
+- [ ] I can explain mutable defaults, late-binding closures, and copy semantics.
+- [ ] I can contrast threads, asyncio, and multiprocessing with use cases.
+- [ ] I know generator/iterator protocol and when laziness helps or hurts.
+- [ ] I can explain decorators with and without arguments, preserving metadata.
+- [ ] I know context managers and writing one with a class and a generator.
+- [ ] I can discuss typing: Optional, Protocol, TypedDict, generics basics.
+- [ ] I know list/dict/set complexities and the right stdlib tools.
+- [ ] I can explain how imports, virtualenvs, and packaging fit together.
+- [ ] I have one production story: memory, async blocking, or a subtle bug.
+- [ ] I can profile before optimizing and name the tools.
+
+### Active Recall Questions
+
+1. Why is a mutable default argument dangerous?
+<details><summary>Answer</summary>It is created once at function definition and shared across calls, leaking state between invocations.</details>
+
+2. When does the GIL actually hurt?
+<details><summary>Answer</summary>CPU-bound pure-Python threads; IO-bound threads and native code releasing the GIL are far less affected.</details>
+
+3. Generator vs list: the trade-off?
+<details><summary>Answer</summary>Generators are lazy and memory-light but single-pass and not indexable; lists are reusable and random-access.</details>
+
+4. What does `functools.wraps` preserve and why care?
+<details><summary>Answer</summary>Name, docstring, and metadata of the wrapped function, keeping debugging and introspection sane.</details>
+
+5. Deepcopy vs copy?
+<details><summary>Answer</summary>Copy duplicates the outer container sharing inner objects; deepcopy recursively duplicates, handling cycles via memoization.</details>
+
+6. Why can `async def` code still block the event loop?
+<details><summary>Answer</summary>Synchronous CPU work or blocking IO inside a coroutine never yields control.</details>
+
+7. Dict ordering guarantee?
+<details><summary>Answer</summary>Insertion order is preserved (language guarantee since 3.7); it is not sorted order.</details>
+
+8. What is a Protocol for?
+<details><summary>Answer</summary>Structural typing: accept anything with the right methods without inheritance.</details>
+
+9. How do you bound an async fan-out?
+<details><summary>Answer</summary>Semaphore-limited concurrency plus timeouts and error aggregation, not unbounded task creation.</details>
+
+10. `__slots__` benefit and cost?
+<details><summary>Answer</summary>Less memory and faster attribute access for many instances; costs flexibility (no arbitrary attributes, care with inheritance).</details>
+
+11. When is a comprehension worse than a loop?
+<details><summary>Answer</summary>When logic is complex, side-effectful, or readability suffers; clarity beats cleverness.</details>
+
+12. How do you test code that calls an external API?
+<details><summary>Answer</summary>Fake/mock at the client boundary, test your logic and error paths, keep a small contract/integration check.</details>
+
+13. What makes a good exception design in a library?
+<details><summary>Answer</summary>A small hierarchy, specific types, chained causes, messages with context, no bare excepts.</details>
+
+14. Explain reference counting plus cyclic GC briefly.
+<details><summary>Answer</summary>Objects freed when refcount hits zero; a generational collector reclaims reference cycles.</details>
+
+15. First checks for a slow Python service?
+<details><summary>Answer</summary>Profile hot paths, check blocking calls in async code, N+1 queries, and unbounded memory growth.</details>
+
+### Worked Example & Self-Scoring
+
+**Worked example — "This script processes a 2 GB log file and dies."** Weak path: add more RAM, split the file by hand, move on. Strong path: ask what the script actually computes — counts, top errors, a filtered extract — because the fix depends on the output size, not the input size. Stream the file line by line with a generator pipeline: parse lazily, filter early, aggregate into a Counter, and never materialize the whole file. If parsing is the bottleneck, profile before optimizing: measure whether time goes to regex, JSON decoding, or IO. If the job is CPU-bound across cores, multiprocessing over file chunks helps; if it is IO-bound, it will not. Add a small synthetic test file with known counts so correctness is checked in seconds, and log progress every N lines so a long run is observable instead of silent. This story — memory discipline, profiling before guessing, small verifiable tests — generalizes to almost every Python production question: slow API (profile, find blocking calls, check query counts), memory growth (bounded caches, streaming, reference cycles), and flaky async code (timeouts, cancellation, backpressure). Rehearse the sequence until it is reflex: clarify the output, stream the input, profile the hot path, fix the measured cause, guard with a test.
+
+**Self-scoring rubric (score each drill 0–2).** Correctness including edge cases; reasoning aloud a listener can follow; complexity and memory stated unprompted; failure modes named (what breaks at 10x data?); honesty about hands-on versus studied experience. Totals: 8–10 interview-ready, 5–7 repeat tomorrow timed, below 5 re-read the chapter section then retry closed-book. Keep a dated score table; visible progress sustains practice, and flat scores point at the exact section to revisit. Final evening: only re-run sub-8 drills, then stop and sleep.

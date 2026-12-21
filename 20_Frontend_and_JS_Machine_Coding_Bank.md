@@ -3709,3 +3709,126 @@ export class ReconnectingSocket {
 | 18 | LRU Cache in JS | `Map` insertion order | Delete + re-set key on hit; update must NOT evict |
 | 19 | Safe dot/bracket path `set()` | Block `__proto__`, `constructor`, `prototype` | Prevents prototype pollution vulnerability |
 | 20 | Toast / notification stack | Portal + `aria-live="polite"` + elapsed ref | Track remaining ms so hover pause/resume is exact |
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: a rejection-mistakes list and flashcards already exist above, but there was no weak-vs-strong table and no Mermaid diagram in this book. This appendix adds both, plus timed drills, tick-box revision, and hidden-answer recall.
+
+```mermaid
+flowchart TD
+    A[Read requirement aloud] --> B[Clarify scope and edge cases]
+    B --> C[State data model and component split]
+    C --> D[Build happy path first]
+    D --> E[Add loading, error, empty states]
+    E --> F[Keyboard and accessibility pass]
+    F --> G[Test edge cases aloud]
+    G --> H[Name trade-offs and v2 improvements]
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Loading: fetch starts
+    Loading --> Success: data arrives
+    Loading --> Error: request fails
+    Error --> Loading: retry
+    Success --> Loading: refetch / new query
+    Loading --> Idle: abort stale request
+```
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak move | Strong move | Why it matters |
+|---|---|---|---|
+| 1 | Building UI before clarifying requirements. | Two minutes clarifying scope, data shape, and edge cases first. | Prevents building the wrong thing beautifully. |
+| 2 | One giant component with all logic inline. | Split: data hook, presentational components, small utilities. | Readability and testability are graded. |
+| 3 | No loading/error/empty states. | Model async state explicitly as a small state machine. | Real products live in these states. |
+| 4 | Race conditions in search/typeahead ignored. | AbortController plus request-id guard; ignore stale responses. | Classic machine-coding discriminator. |
+| 5 | Clickable divs, no keyboard support. | Native buttons/inputs, focus management, aria labels/live regions. | Accessibility is a senior signal, not garnish. |
+| 6 | Rendering 10k rows directly. | Pagination or virtualization with overscan; state the threshold. | Performance reasoning in one sentence. |
+| 7 | State duplicated in several places. | Single source of truth; derive, do not sync with effects. | Duplicated state creates inconsistent UI. |
+| 8 | Effects for everything, including derived data. | Compute during render; effects only for external synchronization. | Fewer bugs, fewer re-renders. |
+| 9 | No cleanup: listeners, timers, subscriptions leak. | Cleanup in effect return; abort on unmount. | Leaks and set-state-on-unmounted warnings. |
+| 10 | Finishing without testing edge cases aloud. | Walk empty, error, rapid-input, and keyboard-only paths. | Shows product thinking, not just coding. |
+
+### Timed Practice Drills
+
+**Drill 1 — Typeahead (25 minutes).** Debounced search with abort, keyboard navigation, highlight. *Pass:* stale responses ignored, arrow keys plus Enter work, empty/error states shown.
+
+**Drill 2 — Infinite scroll (25 minutes).** IntersectionObserver feed with loading guard and error retry. *Pass:* no duplicate fetches, observer cleanup, end-of-list state handled.
+
+**Drill 3 — Todo with undo (20 minutes).** CRUD plus undo/redo history. *Pass:* immutable updates, redo cleared on new action, history capped.
+
+**Drill 4 — Modal + focus trap (20 minutes).** Accessible dialog: focus trap, Escape, return focus. *Pass:* keyboard-only flow works, aria attributes correct, scroll lock handled.
+
+**Drill 5 — Data table (30 minutes).** Sort, filter, paginate client data. *Pass:* derived state not duplicated, stable sort, page reset on filter, performance note for large data.
+
+### Night-Before Revision Checklist
+
+- [ ] I clarify requirements before coding, out loud.
+- [ ] I model async UI as idle/loading/success/error states.
+- [ ] I handle races with abort plus request guards.
+- [ ] I implement debounce/throttle from memory.
+- [ ] I use semantic elements and keyboard support by default.
+- [ ] I keep a single source of truth and derive the rest.
+- [ ] I clean up listeners, timers, and subscriptions.
+- [ ] I know virtualization and pagination trade-offs.
+- [ ] I test empty/error/rapid-input paths before declaring done.
+- [ ] I close with trade-offs and v2 ideas in the last two minutes.
+
+### Active Recall Questions
+
+1. Why abort plus request-id, not just one?
+<details><summary>Answer</summary>Abort saves work; the id guard covers responses already in flight or non-abortable sources.</details>
+
+2. IntersectionObserver vs scroll listener?
+<details><summary>Answer</summary>Observer is async and cheap; scroll handlers need throttling and layout reads.</details>
+
+3. Derived state rule?
+<details><summary>Answer</summary>If it can be computed from props/state during render, do not store it in state or sync via effect.</details>
+
+4. Focus trap essentials?
+<details><summary>Answer</summary>Keep Tab inside dialog, Escape closes, focus returns to the opener.</details>
+
+5. Virtualization in one line?
+<details><summary>Answer</summary>Render only visible rows plus overscan inside a spacer of full height.</details>
+
+6. Debounce search but show what meanwhile?
+<details><summary>Answer</summary>Keep previous results with a subtle loading indicator; avoid flicker to empty.</details>
+
+7. Controlled vs uncontrolled input choice?
+<details><summary>Answer</summary>Controlled when UI reacts to value; uncontrolled for simple forms read on submit.</details>
+
+8. Key prop mistakes?
+<details><summary>Answer</summary>Index keys break with reorder/insert; use stable ids.</details>
+
+9. Optimistic update rollback?
+<details><summary>Answer</summary>Snapshot prior state, apply optimistically, restore and notify on failure.</details>
+
+10. aria-live use?
+<details><summary>Answer</summary>Announce async updates (toasts, results count) to screen readers politely.</details>
+
+11. Prevent double submit?
+<details><summary>Answer</summary>Disable while pending plus idempotency awareness on the server.</details>
+
+12. Large list filter performance?
+<details><summary>Answer</summary>Memoize, debounce input, consider worker/server filtering beyond thresholds.</details>
+
+13. Effect cleanup examples?
+<details><summary>Answer</summary>Remove listeners, clear timers, abort fetches, unsubscribe.</details>
+
+14. Form validation timing?
+<details><summary>Answer</summary>Validate on blur/submit, revalidate on change after first error; show inline messages.</details>
+
+15. Closing two minutes: say what?
+<details><summary>Answer</summary>Trade-offs made, known limitations, and concrete v2 improvements.</details>
+
+### Worked Example & Self-Scoring
+
+**Worked example — the first five minutes of a typeahead round.** Weak path: open the editor, write JSX, discover requirements as bugs. Strong path: spend two minutes clarifying — data source and latency, minimum characters, keyboard support, highlight matching text, what happens on error or empty results. Then state the architecture in one breath: input component, debounced query hook with abort and request-id guard, results list with active-index state, explicit idle/loading/success/error states. Build the happy path, then layer states, then keyboard and aria, testing each layer as you go. In the last two minutes, name trade-offs: client cache for repeated queries, virtualization if results grow, and what you would extract into a reusable hook. This sequence signals product engineering, not just coding speed. The same skeleton fits infinite scroll, data tables, modals, and form builders: clarify, model state, build happy path, add failure states, accessibility pass, test aloud, close with trade-offs. Practise the opening two minutes until they are automatic; candidates who clarify well rarely build the wrong thing, and interviewers know it. If time runs short, a smaller working slice with states and keyboard support beats a larger fragile one — say so explicitly and let the interviewer choose the next slice with you.
+
+**Self-scoring rubric (score each drill 0–2).** Clarification before code; state model explicit; loading/error/empty handled; keyboard and accessibility present; edge cases tested and trade-offs named at the end. Totals: 8–10 interview-ready, 5–7 repeat tomorrow timed, below 5 re-read the relevant problem then retry closed-book. Keep a dated score table by component type. Final evening: rebuild one favourite component from memory, review the state-machine diagram above, then stop and sleep.
+
+**Final ten-minute routine.** Close the book. Say the five drill titles aloud and, for each, one sentence on what a passing attempt looks like. Then answer three recall questions chosen at random, speaking full sentences as if to an interviewer, and check the hidden answers only afterwards. Write down the single weakest topic you noticed and make it tomorrow's first drill — one named weakness, not a vague feeling. Prepare your opening self-introduction in two versions, sixty seconds and three minutes, using only facts you can defend under follow-up questions. Lay out practicalities: link, charger, water, notebook. Then stop. The last hour before sleep consolidates memory better than one more anxious re-read, and a rested candidate who reasons calmly outperforms an exhausted candidate who memorized one extra fact. Trust the score table: it shows what is ready and what is next, which is exactly the information anxiety tries to hide.

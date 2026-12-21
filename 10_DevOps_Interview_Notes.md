@@ -1744,3 +1744,102 @@ containers:
 - **`ndots:5` DNS amplification:** Kubernetes defaults to `ndots:5`, causing every external call (`api.stripe.com`) to fire **up to 4–5 wasted search-domain queries** (IPv4 + IPv6 = 8–10 UDP packets!) before resolving. Fix: set `dnsConfig: { options: [{ name: ndots, value: "2" }] }` or trailing dot (`api.stripe.com.`), and run **NodeLocal DNSCache** to bypass `conntrack` UDP races.
 - **Graceful zero-downtime Pod termination sequence:** `SIGTERM` sent **concurrently** with EndpointSlice removal → add a `preStop: { exec: { command: ["sh", "-c", "sleep 5"] } }` (or longer grace window inside app) so in-flight kube-proxy/ALB/Envoy updates propagate *before* the app stops accepting connections, preventing intermittent `502 Bad Gateway` during every deploy!
 - **TLS cert lifecycle:** Automate via **cert-manager** (ACME/Let's Encrypt or private CA) with alerting on `certmanager_certificate_expiration_timestamp_seconds` < 14 days so a forgotten cert never causes a Sunday outage.
+
+---
+
+## Appendix: Drills, Mistakes & Night-Before Revision
+
+> Note: flashcards, hardening checklists, and incident cheat sheets already exist above. This appendix adds the missing timed drills plus weak-vs-strong contrasts, tick-box revision, and hidden-answer recall. Hands-on claims must stay honest: describe only tools actually used, and say "I have studied X" where that is the truth.
+
+### Common Mistakes: Weak vs Strong
+
+| # | Weak answer / move | Strong answer / move | Why it matters |
+|---|---|---|---|
+| 1 | "We deploy on Fridays, carefully." | Progressive delivery: canary/blue-green, automated rollback triggers, freeze windows for risky changes. | Shows blast-radius thinking. |
+| 2 | Secrets in env files committed "temporarily." | Secret manager, short-lived credentials, rotation, scanning in CI, never in images or git. | One leak compromises everything. |
+| 3 | `latest` image tags in production. | Immutable digest/tag per build, promotion across environments, rollback = redeploy known digest. | Reproducibility and safe rollback. |
+| 4 | Terraform apply straight to prod from a laptop. | Plan in CI, review, state locking, remote state, policy checks, drift detection. | Prevents state corruption and surprise destroys. |
+| 5 | Alerts on CPU only. | SLO-based alerts on user symptoms (latency, errors, saturation) with runbooks. | CPU alerts page without user impact, miss real outages. |
+| 6 | "Kubernetes fixes scaling." | Requests/limits, HPA on the right signal, pod disruption budgets, node capacity, load testing. | Orchestration without capacity planning still falls over. |
+| 7 | One giant pipeline, 45 minutes, flaky. | Parallel stages, caching, fast feedback, flaky-test quarantine with ownership. | Slow pipelines get bypassed, then quality drops. |
+| 8 | Backups assumed working. | Restore drills on a schedule; RPO/RTO stated and tested. | Untested backups are a hope, not a plan. |
+| 9 | Root containers, wide-open security groups. | Non-root, least-privilege IAM/network policies, image scanning, signed artifacts. | Defence in depth is a senior signal. |
+| 10 | Manual runbook steps from memory. | Automate toil, blameless postmortems, action items tracked to closure. | Reliability is a system, not heroics. |
+
+### Timed Practice Drills
+
+**Drill 1 — Incident triage (15 minutes).** "Checkout error rate 20%, deploy 10 minutes ago." Talk through mitigate-first steps. *Pass:* rollback/feature-flag decision before root-cause hunt, comms cadence, and one metric you watch to confirm recovery.
+
+**Drill 2 — Pipeline design (15 minutes).** Design CI/CD for a containerized API: build, test, scan, promote, deploy, rollback. *Pass:* immutable artifacts, environment promotion, approval only where risk warrants, rollback under five minutes explained.
+
+**Drill 3 — Terraform safety review (10 minutes).** Given a plan that replaces a database, list your checks. *Pass:* state/backup, replacement vs in-place, downtime, drift, and who approves — before apply is mentioned.
+
+**Drill 4 — Kubernetes debugging (15 minutes).** Pod CrashLoopBackOff then OOMKilled: ordered commands and hypotheses. *Pass:* logs/describe/events order, requests vs limits reasoning, probe misconfiguration considered.
+
+**Drill 5 — SLO design (20 minutes).** Define SLIs/SLOs and alerting for a payments API. *Pass:* user-centred indicators, error budget policy, burn-rate alerts, and what you stop shipping when budget is exhausted.
+
+### Night-Before Revision Checklist
+
+- [ ] I can explain CI vs CD vs progressive delivery with rollback.
+- [ ] I know image immutability, scanning, and supply-chain basics.
+- [ ] I can describe Terraform state, locking, plan review, and drift.
+- [ ] I know Kubernetes requests/limits, probes, HPA, and disruption budgets.
+- [ ] I can define SLI/SLO/error budget and burn-rate alerting.
+- [ ] I can walk an incident: mitigate, communicate, diagnose, postmortem.
+- [ ] I know secrets management and least-privilege patterns.
+- [ ] I can explain DNS/TLS/ingress latency checks at a high level.
+- [ ] I have one honest story: an outage or deploy problem I actually handled.
+- [ ] I clearly separate tools used hands-on from tools only studied.
+
+### Active Recall Questions
+
+1. Why are immutable image tags essential?
+<details><summary>Answer</summary>The same artifact promotes and rolls back deterministically; mutable tags make "what is running?" unanswerable.</details>
+
+2. Canary vs blue-green?
+<details><summary>Answer</summary>Canary shifts a small traffic slice and watches metrics; blue-green swaps whole environments, costing double capacity briefly.</details>
+
+3. What does Terraform state locking prevent?
+<details><summary>Answer</summary>Concurrent applies corrupting state or double-creating resources.</details>
+
+4. Requests vs limits in Kubernetes?
+<details><summary>Answer</summary>Requests drive scheduling guarantees; limits cap usage — memory limit breach means OOMKill, CPU breach means throttling.</details>
+
+5. Why alert on symptoms, not causes?
+<details><summary>Answer</summary>Users feel latency/errors; cause metrics page without impact and miss novel failures.</details>
+
+6. Error budget exhausted — what changes?
+<details><summary>Answer</summary>Feature releases pause; reliability work takes priority until budget recovers.</details>
+
+7. First move in a bad-deploy incident?
+<details><summary>Answer</summary>Mitigate: rollback or flag-off, confirm recovery on user metrics, then diagnose.</details>
+
+8. How do you prove backups work?
+<details><summary>Answer</summary>Scheduled restore drills into an isolated environment, timed against RTO, data checked against RPO.</details>
+
+9. Least privilege for a CI deploy role?
+<details><summary>Answer</summary>Scoped to one service/environment, short-lived credentials, no standing admin, audited.</details>
+
+10. Flaky test strategy?
+<details><summary>Answer</summary>Quarantine with an owner and deadline, fix root cause, never silently retry forever.</details>
+
+11. What is drift and how do you catch it?
+<details><summary>Answer</summary>Real infrastructure diverging from code; scheduled plans/detection and reconciling through code, not console edits.</details>
+
+12. Pod pending — first three checks?
+<details><summary>Answer</summary>Node capacity/requests, taints/tolerations and affinity, image pull or quota issues via events.</details>
+
+13. Why non-root containers?
+<details><summary>Answer</summary>Limits blast radius of a container escape or app compromise.</details>
+
+14. Feature flag vs rollback?
+<details><summary>Answer</summary>Flags disable a path instantly without redeploy; rollback replaces the artifact when the change is broader.</details>
+
+15. What belongs in a postmortem?
+<details><summary>Answer</summary>Timeline, impact, root and contributing causes, what went well, owned action items — blameless.</details>
+
+### Worked Example & Self-Scoring
+
+**Worked example — "Error rate jumped to 20% ten minutes after deploy."** Weak path: open logs, hunt for the bug while users burn, debate in chat. Strong path: mitigate first. If the deploy correlates, roll back or flip the feature flag off, then confirm recovery on the user-facing error rate and latency — not on CPU. Communicate on a cadence: impact, mitigation status, next update time. Only once users are safe, diagnose: diff the release, check dependency and config changes, compare error signatures before and after. Then write the postmortem while memory is fresh: timeline, impact in user terms, root and contributing causes, and owned action items with dates — a canary stage, an automated rollback trigger, a missing alert on the symptom that actually hurt. Notice the ordering discipline: users, communication, diagnosis, prevention. Interviewers test exactly this ordering because production incidents punish the reverse. The same skeleton fits a database failover, a bad Terraform apply, or a certificate expiry: mitigate, communicate, diagnose, prevent. Rehearse saying the first three sentences of an incident response out loud; calm structure in minute one is a senior signal no tool list can fake. And keep claims honest: if you have only studied a platform, say so and describe what you would verify first — interviewers respect the boundary and punish bluffing far more than gaps.
+
+**Self-scoring rubric (score each drill 0–2).** Correctness of the technical plan; ordering (mitigation before diagnosis); quantification (SLOs, blast radius, rollback time); failure modes and prevention named; honesty about hands-on versus studied tools. Totals: 8–10 interview-ready, 5–7 repeat tomorrow timed, below 5 re-read the relevant section then retry closed-book. Keep a dated score table so progress is visible and weak topics are obvious. Final evening: re-run only sub-8 drills, prepare your incident story, then stop and sleep.
