@@ -1,4 +1,4 @@
-# 🚀 Complete 2025–2026 Learning & Deep-Dive Interview Library (78,900+ Lines | 55 Books)
+# 🚀 Complete 2025–2026 Learning & Deep-Dive Interview Library (78,900+ Lines | 56 Books)
 
 A massive, textbook-level dual library designed so **anyone — from an absolute beginner to a Staff Engineer / Principal Architect / Director — can learn from scratch AND crack top interviews**:
 
@@ -21,7 +21,7 @@ Every single guide includes:
 
 ---
 
-## 📚 Master Library (28 Deep-Dive Guides)
+## 📚 Master Library (29 Deep-Dive Guides)
 
 ### 🌐 Frontend & Web Engineering
 | # | Guide | Lines | Size |
@@ -78,6 +78,7 @@ Every single guide includes:
 | 26 | [26_Engineering_Manager_Leadership_Behavioral_Interview_Notes.md](./26_Engineering_Manager_Leadership_Behavioral_Interview_Notes.md) | 805 | 68 KB |
 | 27 | [27_Databases_SQL_NoSQL_Caching_Interview_Notes.md](./27_Databases_SQL_NoSQL_Caching_Interview_Notes.md) | 1,087 | 88 KB |
 | 28 | [28_Testing_API_Design_LLD_Interview_Notes.md](./28_Testing_API_Design_LLD_Interview_Notes.md) | 932 | 75 KB |
+| 29 | [29_Cheerio_AI_Head_of_Engineering_Deep_Dive.md](./29_Cheerio_AI_Head_of_Engineering_Deep_Dive.md) | 1,051 | 108 KB |
 
 > **21 Dec 2026 completion pass:** Books 25–28 close the gaps found in audit (Forward Deployed Engineer, Engineering Manager/Leadership/Behavioral, Databases/SQL/NoSQL/Caching, Testing/API Design/LLD had no dedicated book). Ten existing books (02, 08, 09, 10, 17, 18, 19, 20, 23, 24) gained a deep appendix: weak-vs-strong common mistakes, timed drills, night-before checklist, and 15 active-recall questions with hidden answers. Four matching learning guides (24–27) were added under `Learning-Notes/`.
 
